@@ -50,7 +50,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEYxNzQyNkJBQUZGRTc0NTcKUldSWGRQNnZ1aVowOFZTTy9uV2ZHN1podkxaMUdBNUtlVUwzSXVYY0tFT2RtN0tKTzFESHd6OFcK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEZGRDI5QTZCNjhGRTQ2MTYKUldRV1J2NW9hNXJTLzBpaHZQaHFGQnBYZGxGTDJDa0k3RFkwR0o1ajRjUGc5M1cveTE4bnd2RlcK",
       "endpoints": [
         "https://github.com/atoncooper/mind-base-desktop/releases/latest/download/latest.json"
       ],
