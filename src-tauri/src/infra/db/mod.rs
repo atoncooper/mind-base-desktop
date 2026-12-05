@@ -30,10 +30,7 @@ pub use connection::{init, Db};
 pub(crate) use connection::{local_id, DB_FILE_NAME};
 #[allow(unused_imports)]
 pub use data_dir::DataDirInfo;
-#[allow(unused_imports)]
-pub(crate) use memory::{
-    append_memory_window, delete_session_cascade, load_memory_window, MEMORY_WINDOW_MAX,
-};
+pub(crate) use memory::delete_session_cascade;
 #[allow(unused_imports)]
 pub(crate) use schema::SCHEMA_SQL;
 
@@ -45,6 +42,11 @@ pub use commands::{
     __tauri_command_name_get_data_dir, __tauri_command_name_reset_data_dir,
     __tauri_command_name_set_data_dir,
 };
+
+#[cfg(test)]
+pub(crate) fn schema_for_tests(conn: &mut rusqlite::Connection) -> Result<(), String> {
+    schema::ensure_schema(conn)
+}
 
 #[cfg(test)]
 mod tests;

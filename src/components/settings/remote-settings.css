@@ -44,9 +44,10 @@
 .settings-scope .remote-workspace {
   display: grid;
   flex: 1;
-  grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
+  /* Xshell 式：左侧会话列表固定窄栏，右侧终端吃满剩余空间 */
+  grid-template-columns: minmax(196px, 240px) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
-  gap: 16px;
+  gap: 10px;
   align-items: stretch;
   min-height: 0;
 }
@@ -242,7 +243,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: 10px 16px 14px;
+  padding: 8px;
 }
 
 .settings-scope .remote-panel__tabs {
@@ -400,20 +401,24 @@
   position: relative;
   flex: 1;
   min-height: 0;
-  padding: 8px;
+  padding: 6px;
   border: 1px solid #333333;
-  border-radius: 10px;
+  border-radius: 8px;
   background: #1e1e1e;
   overflow: hidden;
 }
 
 .settings-scope .remote-terminal__xterm {
   position: absolute;
-  inset: 8px;
+  inset: 6px;
 }
 
-.settings-scope .remote-terminal__xterm .xterm {
+.settings-scope .remote-terminal__xterm .xterm,
+.settings-scope .remote-terminal__xterm .xterm-viewport {
   height: 100%;
+}
+.settings-scope .remote-terminal__xterm .xterm-viewport {
+  background: transparent !important;
 }
 
 .settings-scope .remote-terminal__hint {

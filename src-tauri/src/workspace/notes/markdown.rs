@@ -114,8 +114,8 @@ mod tests {
         assert_eq!(sanitize_markdown("[x](vbscript:x)"), "[x](#)");
         // Safe targets survive untouched, case preserved.
         assert_eq!(
-            sanitize_markdown("[b站](https://www.bilibili.com/video/BVxx)"),
-            "[b站](https://www.bilibili.com/video/BVxx)"
+            sanitize_markdown("[文档](https://example.com/docs/intro?a=1)"),
+            "[文档](https://example.com/docs/intro?a=1)"
         );
     }
 

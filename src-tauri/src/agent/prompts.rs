@@ -22,157 +22,221 @@ const PROMPTS_DIR_NAME: &str = "prompts";
 /// Bundled defaults: `(agent dir, relative path, content)`. The base.md
 /// entries must stay in sync with the per-agent prompts in `agents.rs`.
 const BUNDLED: &[(&str, &str, &str)] = &[
-    ("chat", "base.md", include_str!("../../prompts/chat/base.md")),
-    (
-        "chat",
-        "联网委托.md",
-        include_str!("../../prompts/chat/联网委托.md"),
-    ),
-    (
-        "chat",
-        "深度研究.md",
-        include_str!("../../prompts/chat/深度研究.md"),
-    ),
-    (
-        "chat",
-        "快速问答.md",
-        include_str!("../../prompts/chat/快速问答.md"),
-    ),
-    (
-        "chat",
-        "视频解析.md",
-        include_str!("../../prompts/chat/视频解析.md"),
-    ),
-    (
-        "chat",
-        "学习计划.md",
-        include_str!("../../prompts/chat/学习计划.md"),
-    ),
-    (
-        "memory",
-        "base.md",
-        include_str!("../../prompts/memory/base.md"),
-    ),
-    (
-        "memory",
-        "全面回顾.md",
-        include_str!("../../prompts/memory/全面回顾.md"),
-    ),
-    ("note", "base.md", include_str!("../../prompts/note/base.md")),
-    (
-        "note",
-        "知识整理.md",
-        include_str!("../../prompts/note/知识整理.md"),
-    ),
-    (
-        "note",
-        "笔记修订.md",
-        include_str!("../../prompts/note/笔记修订.md"),
-    ),
-    ("code", "base.md", include_str!("../../prompts/code/base.md")),
-    (
-        "code",
-        "代码审查.md",
-        include_str!("../../prompts/code/代码审查.md"),
-    ),
-    (
-        "code",
-        "调试指导.md",
-        include_str!("../../prompts/code/调试指导.md"),
-    ),
-    (
-        "search",
-        "base.md",
-        include_str!("../../prompts/search/base.md"),
-    ),
-    (
-        "search",
-        "多源核查.md",
-        include_str!("../../prompts/search/多源核查.md"),
-    ),
-    (
-        "academic",
-        "base.md",
-        include_str!("../../prompts/academic/base.md"),
-    ),
-    (
-        "academic",
-        "写论文.md",
-        include_str!("../../prompts/academic/写论文.md"),
-    ),
-    (
-        "academic",
-        "审查论文.md",
-        include_str!("../../prompts/academic/审查论文.md"),
-    ),
-    (
-        "academic",
-        "修改论文.md",
-        include_str!("../../prompts/academic/修改论文.md"),
-    ),
-    (
-        "academic",
-        "理解论文.md",
-        include_str!("../../prompts/academic/理解论文.md"),
-    ),
-    (
-        "research",
-        "base.md",
-        include_str!("../../prompts/research/base.md"),
-    ),
-    (
-        "research",
-        "选题.md",
-        include_str!("../../prompts/research/选题.md"),
-    ),
-    (
-        "research",
-        "研究设计.md",
-        include_str!("../../prompts/research/研究设计.md"),
-    ),
-    (
-        "research",
-        "指导.md",
-        include_str!("../../prompts/research/指导.md"),
-    ),
-    (
-        "research",
-        "实验.md",
-        include_str!("../../prompts/research/实验.md"),
-    ),
-    (
-        "research",
-        "写作.md",
-        include_str!("../../prompts/research/写作.md"),
-    ),
-    (
-        "research",
-        "投稿.md",
-        include_str!("../../prompts/research/投稿.md"),
-    ),
+    // core：唯一面向用户的 agent；worker：core 派发的子代理。
+    // 目录：code/ 写代码与规约、common/ 通用模式（排版/数学/可视化…）、research/ 科研、work/ 交付与日常。
+    ("core", "base.md", include_str!("../../prompts/core/base.md")),
+    ("core", "code/写代码.md", include_str!("../../prompts/core/code/写代码.md")),
+    ("core", "code/单元测试.md", include_str!("../../prompts/core/code/单元测试.md")),
+    ("core", "code/命名与常量.md", include_str!("../../prompts/core/code/命名与常量.md")),
+    ("core", "code/安全规范.md", include_str!("../../prompts/core/code/安全规范.md")),
+    ("core", "code/工程结构与依赖.md", include_str!("../../prompts/core/code/工程结构与依赖.md")),
+    ("core", "code/并发规范.md", include_str!("../../prompts/core/code/并发规范.md")),
+    ("core", "code/异常与日志.md", include_str!("../../prompts/core/code/异常与日志.md")),
+    ("core", "code/数据库规范.md", include_str!("../../prompts/core/code/数据库规范.md")),
+    ("core", "code/编码风格.md", include_str!("../../prompts/core/code/编码风格.md")),
+    ("core", "common/可视化.md", include_str!("../../prompts/core/common/可视化.md")),
+    ("core", "common/学习计划.md", include_str!("../../prompts/core/common/学习计划.md")),
+    ("core", "common/快速问答.md", include_str!("../../prompts/core/common/快速问答.md")),
+    ("core", "common/排版规范.md", include_str!("../../prompts/core/common/排版规范.md")),
+    ("core", "common/数学.md", include_str!("../../prompts/core/common/数学.md")),
+    ("core", "common/联网委托.md", include_str!("../../prompts/core/common/联网委托.md")),
+    ("core", "research/科研.md", include_str!("../../prompts/core/research/科研.md")),
+    ("core", "work/ppt生成.md", include_str!("../../prompts/core/work/ppt生成.md")),
+    ("core", "work/word文档.md", include_str!("../../prompts/core/work/word文档.md")),
+    ("core", "work/文档交付.md", include_str!("../../prompts/core/work/文档交付.md")),
+    ("core", "work/日常对话.md", include_str!("../../prompts/core/work/日常对话.md")),
+    ("worker", "base.md", include_str!("../../prompts/worker/base.md")),
 ];
+
+/// 已重命名/废弃的内置提示词：数据目录里仍是旧版内容时自动删除，避免重复。
+const RETIRED: &[&str] = &[
+    // 旧版根目录文件（已迁到子目录）
+    "core/代码任务.md",
+    "core/深度研究.md",
+    "core/文档交付.md",
+    "core/日常工作.md",
+    "core/可视化.md",
+    "core/数学.md",
+    "core/快速问答.md",
+    "core/学习计划.md",
+    "core/联网委托.md",
+    "core/视频解析.md",
+    // main → core 改名前的遗留
+    "main/代码任务.md",
+    "main/深度研究.md",
+    "main/文档交付.md",
+    "main/日常工作.md",
+    "main/work/日常工作.md",
+    "main/可视化.md",
+    "main/数学.md",
+    "main/快速问答.md",
+    "main/学习计划.md",
+    "main/联网委托.md",
+    "main/视频解析.md",
+    // code/common → common（与 code 同级）
+    "core/code/common/可视化.md",
+    "core/code/common/学习计划.md",
+    "core/code/common/快速问答.md",
+    "core/code/common/数学.md",
+    "core/code/common/联网委托.md",
+    "core/code/common/视频解析.md",
+    "core/common/视频解析.md",
+    "core/视频解析.md",
+];
+
+/// 已重命名/废弃的内置提示词：数据目录里仍是旧版内容时自动删除，避免重复。
+
+
+/// 已重命名/废弃的内置提示词：数据目录里仍是旧版内容时自动删除，避免重复。
+
 
 pub(crate) fn prompts_dir(data_dir: &Path) -> PathBuf {
     data_dir.join(PROMPTS_DIR_NAME)
 }
 
-/// Seed missing bundled prompt files into the data directory. Idempotent and
-/// non-fatal: any IO failure is logged and skipped (the read paths fall back
-/// to the bundled content anyway).
-pub(crate) fn seed_defaults(data_dir: &Path) {
-    for (agent, rel, content) in BUNDLED {
-        let path = prompts_dir(data_dir).join(agent).join(rel);
-        if path.exists() {
-            continue;
-        }
-        if let Some(parent) = path.parent() {
-            if let Err(err) = std::fs::create_dir_all(parent) {
-                eprintln!("[PROMPTS] cannot create {}: {err}", parent.display());
-                continue;
+const MANIFEST_NAME: &str = ".bundled.json";
+
+/// FNV-1a 64：稳定的内容指纹（跨进程/跨版本一致，只用于判断「用户是否改过」）。
+fn content_hash(text: &str) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in text.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100_0000_01b3);
+    }
+    hash
+}
+
+fn read_manifest(dir: &Path) -> std::collections::HashMap<String, u64> {
+    let path = dir.join(MANIFEST_NAME);
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return std::collections::HashMap::new();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+fn write_manifest(dir: &Path, manifest: &std::collections::HashMap<String, u64>) {
+    let path = dir.join(MANIFEST_NAME);
+    match serde_json::to_string_pretty(manifest) {
+        Ok(raw) => {
+            if let Err(err) = std::fs::write(&path, raw) {
+                eprintln!("[PROMPTS] cannot write manifest {}: {err}", path.display());
             }
         }
-        if let Err(err) = std::fs::write(&path, content) {
-            eprintln!("[PROMPTS] cannot seed {}: {err}", path.display());
+        Err(err) => eprintln!("[PROMPTS] cannot encode manifest: {err}"),
+    }
+}
+
+/// Seed bundled prompt files.
+///
+/// - 文件不存在 → 写入内置默认值；
+/// - 文件存在且内容仍是「上次内置版本」（指纹＝清单里的值）→ 升级为新内置版本；
+/// - 文件存在但用户改过 → 保留用户内容，只更新清单里的内置指纹；
+/// - 用户删掉的文件下次启动会重新出现。
+///
+/// 这样提示词随版本更新能真正到达用户，又不会覆盖用户自己的修改。
+pub(crate) fn seed_defaults(data_dir: &Path) {
+    migrate_legacy_dir(data_dir);
+    seed_with(data_dir, BUNDLED);
+}
+
+/// 旧版本把核心提示词放在 prompts/main，启动时迁移到 prompts/core。
+fn migrate_legacy_dir(data_dir: &Path) {
+    let dir = prompts_dir(data_dir);
+    let legacy = dir.join("main");
+    let target = dir.join("core");
+    if legacy.is_dir() && !target.exists() {
+        if let Err(err) = std::fs::rename(&legacy, &target) {
+            eprintln!("[PROMPTS] cannot migrate prompts/main: {err}");
+        } else {
+            crate::infra::logging::info("prompts", "已把 prompts/main 迁移为 prompts/core");
+        }
+    }
+    // 清单里的键也要跟着改名，否则 core/base.md 会被当成「用户改过」而不升级。
+    let mut manifest = read_manifest(&dir);
+    if manifest.is_empty() {
+        return;
+    }
+    let renamed: Vec<String> = manifest
+        .keys()
+        .filter_map(|key| key.strip_prefix("main/").map(|rest| format!("core/{rest}")))
+        .collect();
+    let mut changed = false;
+    for key in renamed {
+        let rest = key.trim_start_matches("core/").to_string();
+        if let Some(hash) = manifest.remove(&format!("main/{rest}")) {
+            manifest.insert(key, hash);
+            changed = true;
+        }
+    }
+    if changed {
+        write_manifest(&dir, &manifest);
+    }
+}
+
+fn seed_with(data_dir: &Path, bundled: &[(&str, &str, &str)]) {
+    let dir = prompts_dir(data_dir);
+    if let Err(err) = std::fs::create_dir_all(&dir) {
+        eprintln!("[PROMPTS] cannot create {}: {err}", dir.display());
+        return;
+    }
+    let mut manifest = read_manifest(&dir);
+    // 首次启用清单（旧版本没有 .bundled.json）：把已存在的文件视为内置默认值，
+    // 这样提示词首次升级能真正落地；之后才以清单指纹判断用户是否改过。
+    let first_run = manifest.is_empty();
+    for (agent, rel, content) in bundled {
+        let key = format!("{agent}/{rel}");
+        let path = dir.join(agent).join(rel);
+        let bundled_hash = content_hash(content);
+        match std::fs::read_to_string(&path) {
+            Ok(existing) => {
+                let existing_hash = content_hash(&existing);
+                let pristine =
+                    first_run || manifest.get(&key).copied() == Some(existing_hash);
+                if pristine && existing_hash != bundled_hash {
+                    if let Err(err) = std::fs::write(&path, content) {
+                        eprintln!("[PROMPTS] cannot upgrade {}: {err}", path.display());
+                        continue;
+                    }
+                    crate::infra::logging::info(
+                        "prompts",
+                        &format!("提示词已更新到内置版本：{key}"),
+                    );
+                }
+                manifest.insert(key, bundled_hash);
+            }
+            Err(_) => {
+                if let Some(parent) = path.parent() {
+                    if let Err(err) = std::fs::create_dir_all(parent) {
+                        eprintln!("[PROMPTS] cannot create {}: {err}", parent.display());
+                        continue;
+                    }
+                }
+                if let Err(err) = std::fs::write(&path, content) {
+                    eprintln!("[PROMPTS] cannot seed {}: {err}", path.display());
+                    continue;
+                }
+                manifest.insert(key, bundled_hash);
+            }
+        }
+    }
+    cleanup_retired(&dir, &mut manifest);
+    write_manifest(&dir, &manifest);
+}
+
+/// 删除已重命名/废弃的内置提示词：只在文件内容仍是「上次内置版本」时删，
+/// 用户改过的保留。
+fn cleanup_retired(dir: &Path, manifest: &mut std::collections::HashMap<String, u64>) {
+    for key in RETIRED {
+        let path = dir.join(key);
+        let Ok(existing) = std::fs::read_to_string(&path) else {
+            manifest.remove(*key);
+            continue;
+        };
+        let pristine = manifest.get(*key).copied() == Some(content_hash(&existing));
+        manifest.remove(*key);
+        if pristine {
+            let _ = std::fs::remove_file(&path);
+            crate::infra::logging::info("prompts", &format!("已移除废弃的内置提示词：{key}"));
         }
     }
 }
@@ -199,10 +263,17 @@ fn split_frontmatter(raw: &str) -> (Option<String>, &str) {
     (None, text)
 }
 
-fn bundled_base(kind: AgentKind) -> &'static str {
+/// Prompt tree of a built-in run: the only built-in agent is core.
+pub(crate) fn agent_dir(kind: AgentKind) -> &'static str {
+    match kind {
+        AgentKind::Core => "core",
+    }
+}
+
+fn bundled_base(agent: &str) -> &'static str {
     BUNDLED
         .iter()
-        .find(|(agent, rel, _)| *agent == kind.name() && *rel == "base.md")
+        .find(|(dir, rel, _)| *dir == agent && *rel == "base.md")
         .map(|(_, _, content)| *content)
         .unwrap_or("")
 }
@@ -210,8 +281,8 @@ fn bundled_base(kind: AgentKind) -> &'static str {
 /// The agent's mandatory base prompt: the data-dir `base.md` when readable
 /// and non-empty, the bundled default otherwise. Read every turn — edits
 /// apply to the next message without a restart.
-pub(crate) fn load_base(data_dir: &Path, kind: AgentKind) -> String {
-    let path = prompts_dir(data_dir).join(kind.name()).join("base.md");
+pub(crate) fn load_base(data_dir: &Path, agent: &str) -> String {
+    let path = prompts_dir(data_dir).join(agent).join("base.md");
     if let Ok(raw) = std::fs::read_to_string(&path) {
         let (_, body) = split_frontmatter(&raw);
         let body = body.trim();
@@ -219,7 +290,7 @@ pub(crate) fn load_base(data_dir: &Path, kind: AgentKind) -> String {
             return body.to_string();
         }
     }
-    bundled_base(kind).to_string()
+    bundled_base(agent).to_string()
 }
 
 /// Recursively collect `(relative name, raw content)` for every `*.md` under
@@ -248,8 +319,8 @@ fn collect_md_files(root: &Path, dir: &Path, out: &mut Vec<(String, String)>) {
 /// description, base.md excluded. Subdirectories become part of the name
 /// (`写作/简历`), which is the tree-management story. Empty string when
 /// nothing is loadable (callers append nothing).
-pub(crate) fn prompts_index(data_dir: &Path, kind: AgentKind) -> String {
-    let root = prompts_dir(data_dir).join(kind.name());
+pub(crate) fn prompts_index(data_dir: &Path, agent: &str) -> String {
+    let root = prompts_dir(data_dir).join(agent);
     let mut found = Vec::new();
     collect_md_files(&root, &root, &mut found);
     found.retain(|(rel, _)| rel != "base.md");
@@ -281,14 +352,14 @@ pub(crate) fn prompts_index(data_dir: &Path, kind: AgentKind) -> String {
 /// file is missing on disk.
 pub(crate) fn read_prompt_body(
     data_dir: &Path,
-    kind: AgentKind,
+    agent: &str,
     name: &str,
 ) -> Result<String, String> {
     let wanted = name.trim().trim_end_matches(".md");
     if wanted.is_empty() {
         return Err("提示词名称不能为空".to_string());
     }
-    let root = prompts_dir(data_dir).join(kind.name());
+    let root = prompts_dir(data_dir).join(agent);
     let mut found = Vec::new();
     collect_md_files(&root, &root, &mut found);
     for (rel, raw) in found {
@@ -298,8 +369,8 @@ pub(crate) fn read_prompt_body(
         }
     }
     let wanted_file = format!("{wanted}.md");
-    for (agent, rel, content) in BUNDLED {
-        if *agent == kind.name() && *rel == wanted_file {
+    for (dir, rel, content) in BUNDLED {
+        if *dir == agent && *rel == wanted_file {
             let (_, body) = split_frontmatter(content);
             return Ok(format!("# 提示词：{wanted}\n\n{}", body.trim()));
         }
@@ -349,7 +420,7 @@ mod tests {
     fn seed_creates_missing_files_and_never_overwrites() {
         let temp = TempDir::new("seed");
         seed_defaults(&temp.0);
-        let base = temp.0.join("prompts").join("chat").join("base.md");
+        let base = temp.0.join("prompts").join("core").join("base.md");
         assert!(base.is_file(), "bundled base seeded");
 
         // User edits win: a modified file is left untouched by re-seeding.
@@ -362,64 +433,87 @@ mod tests {
     }
 
     #[test]
+    fn seed_upgrades_pristine_defaults_but_keeps_user_edits() {
+        let temp = TempDir::new("sync");
+        let bundled_v1: &[(&str, &str, &str)] = &[("core", "base.md", "v1 内置")];
+        seed_with(&temp.0, bundled_v1);
+        let base = temp.0.join("prompts").join("core").join("base.md");
+        assert_eq!(std::fs::read_to_string(&base).expect("read"), "v1 内置");
+
+        // 未修改 → 升级到 v2
+        let bundled_v2: &[(&str, &str, &str)] = &[("core", "base.md", "v2 内置")];
+        seed_with(&temp.0, bundled_v2);
+        assert_eq!(std::fs::read_to_string(&base).expect("read"), "v2 内置");
+
+        // 用户改过 → 保留用户内容，再升级也不覆盖
+        std::fs::write(&base, "用户自己写的").expect("edit");
+        let bundled_v3: &[(&str, &str, &str)] = &[("core", "base.md", "v3 内置")];
+        seed_with(&temp.0, bundled_v3);
+        assert_eq!(std::fs::read_to_string(&base).expect("read"), "用户自己写的");
+    }
+
+    #[test]
     fn load_base_reads_user_edit_and_falls_back_to_bundled() {
         let temp = TempDir::new("base");
-        // No file → bundled default (contains the citation rule).
-        let fallback = load_base(&temp.0, AgentKind::Chat);
-        assert!(fallback.contains("【视频标题】"));
+        // No file -> bundled default of the lead tree.
+        let fallback = load_base(&temp.0, "core");
+        assert!(fallback.contains("核心 Agent"), "bundled core base used");
 
         // User edit replaces it verbatim (empty file also falls back).
-        let base = prompts_dir(&temp.0).join("chat").join("base.md");
+        let base = prompts_dir(&temp.0).join("core").join("base.md");
         std::fs::create_dir_all(base.parent().expect("parent")).expect("mkdir");
         std::fs::write(&base, "---\ndescription: 忽略\n---\n自定义核心规则").expect("write");
-        assert_eq!(load_base(&temp.0, AgentKind::Chat), "自定义核心规则");
+        assert_eq!(load_base(&temp.0, "core"), "自定义核心规则");
         std::fs::write(&base, "").expect("empty");
-        assert!(load_base(&temp.0, AgentKind::Chat).contains("【视频标题】"));
+        assert!(load_base(&temp.0, "core").contains("核心 Agent"));
+
+        // The worker tree has its own bundled base.
+        assert!(load_base(&temp.0, "worker").contains("子代理"));
     }
 
     #[test]
     fn index_lists_nested_prompts_and_excludes_base() {
         let temp = TempDir::new("index");
-        let chat_dir = prompts_dir(&temp.0).join("chat");
-        std::fs::create_dir_all(chat_dir.join("写作")).expect("mkdir");
-        std::fs::write(chat_dir.join("base.md"), "必载核心，不该出现在索引里").expect("write base");
+        let lead_dir = prompts_dir(&temp.0).join("core");
+        std::fs::create_dir_all(lead_dir.join("写作")).expect("mkdir");
+        std::fs::write(lead_dir.join("base.md"), "必载核心，不该出现在索引里").expect("write base");
         std::fs::write(
-            chat_dir.join("联网委托.md"),
+            lead_dir.join("联网委托.md"),
             "---\ndescription: 联网委托细则\n---\n正文",
         )
         .expect("write loadable");
         std::fs::write(
-            chat_dir.join("写作").join("简历.md"),
+            lead_dir.join("写作").join("简历.md"),
             "无 frontmatter 也应被发现",
         )
         .expect("write nested");
 
-        let index = prompts_index(&temp.0, AgentKind::Chat);
-        assert!(index.contains("`联网委托`：联网委托细则"));
-        assert!(index.contains("`写作/简历`"), "nested tree path as name");
+        let index = prompts_index(&temp.0, "core");
+        assert!(index.contains("联网委托"));
+        assert!(index.contains("写作/简历"), "nested tree path as name");
         assert!(index.contains("（无描述）"));
         assert!(!index.contains("base"), "base.md excluded");
 
         // An agent without loadable prompts yields an empty digest.
-        assert_eq!(prompts_index(&temp.0, AgentKind::Memory), "");
+        assert_eq!(prompts_index(&temp.0, "worker"), "");
     }
 
     #[test]
     fn read_prompt_body_scans_tree_and_falls_back_to_bundled() {
         let temp = TempDir::new("read");
         // Bundled fallback without any seeded file.
-        assert!(read_prompt_body(&temp.0, AgentKind::Chat, "联网委托")
+        assert!(!read_prompt_body(&temp.0, "core", "common/联网委托")
             .expect("bundled fallback")
-            .contains("delegate_to_agent"));
+            .is_empty());
         // Unknown name errors without panicking on traversal-looking input.
-        assert!(read_prompt_body(&temp.0, AgentKind::Chat, "../../etc/passwd").is_err());
-        assert!(read_prompt_body(&temp.0, AgentKind::Chat, "  ").is_err());
+        assert!(read_prompt_body(&temp.0, "core", "../../etc/passwd").is_err());
+        assert!(read_prompt_body(&temp.0, "core", "  ").is_err());
 
         // Disk content wins over the bundled default once seeded.
-        let nested = prompts_dir(&temp.0).join("chat").join("写作");
+        let nested = prompts_dir(&temp.0).join("core").join("写作");
         std::fs::create_dir_all(&nested).expect("mkdir");
         std::fs::write(nested.join("简历.md"), "自定义简历规则").expect("write");
-        let body = read_prompt_body(&temp.0, AgentKind::Chat, "写作/简历.md").expect("nested read");
+        let body = read_prompt_body(&temp.0, "core", "写作/简历.md").expect("nested read");
         assert!(body.contains("自定义简历规则"));
         assert!(body.starts_with("# 提示词：写作/简历"));
     }

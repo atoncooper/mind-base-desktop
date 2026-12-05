@@ -10,7 +10,7 @@ use crate::llm::client::{ChatClient, ChatMessage};
 
 /// Routing decision deadline (backend constant).
 pub(crate) const ROUTING_TIMEOUT: Duration = Duration::from_secs(3);
-pub(crate) const DEFAULT_AGENT: &str = "chat";
+pub(crate) const DEFAULT_AGENT: &str = "core";
 
 /// Minimal completion surface the router needs — lets tests substitute
 /// scripted replies instead of constructing real provider clients.
@@ -166,8 +166,8 @@ mod tests {
         let mut orchestrator = Orchestrator::new();
         orchestrator.register("memory", "记忆检索助手。检索历史对话、压缩摘要与上下文。");
         orchestrator.register(
-            "chat",
-            "收藏夹知识库助手。使用ReAct模式回答用户关于B站视频内容的问题。",
+            "core",
+            "本地知识库助手。使用ReAct模式回答用户关于已入库文档的问题。",
         );
         orchestrator
     }
@@ -191,11 +191,11 @@ mod tests {
     #[test]
     fn single_registered_agent_short_circuits_without_llm() {
         let mut orchestrator = Orchestrator::new();
-        orchestrator.register("chat", "唯一的选择");
+        orchestrator.register("core", "唯一的选择");
         // Single-agent fast path never consults the client; a panicking stub
         // proves it (route must return before touching it).
         let client = NeverClient;
-        assert_eq!(orchestrator.route(&client, "任何问题"), "chat");
+        assert_eq!(orchestrator.route(&client, "任何问题"), "core");
     }
 
     struct NeverClient;
@@ -220,10 +220,10 @@ mod tests {
         // Substring without word boundary ("memo") must not match…
         assert_eq!(
             orchestrator.parse_reply("memoized answers live elsewhere"),
-            "chat"
+            "core"
         );
         // …and garbage falls back to chat.
-        assert_eq!(orchestrator.parse_reply("完全无关的回答"), "chat");
+        assert_eq!(orchestrator.parse_reply("完全无关的回答"), "core");
     }
 
     #[test]
@@ -237,7 +237,7 @@ mod tests {
         let fallback_client = ScriptedClient {
             reply: "完全无关的回答",
         };
-        assert_eq!(orchestrator.route(&fallback_client, "问题"), "chat");
+        assert_eq!(orchestrator.route(&fallback_client, "问题"), "core");
 
         // An erroring client also lands on the default.
         struct ErroringClient;
@@ -253,7 +253,7 @@ mod tests {
                 Err("网络中断".into())
             }
         }
-        assert_eq!(orchestrator.route(&ErroringClient, "问题"), "chat");
+        assert_eq!(orchestrator.route(&ErroringClient, "问题"), "core");
     }
 
     #[test]
@@ -261,8 +261,8 @@ mod tests {
         let orchestrator = two_agents();
         let prompt = orchestrator.build_prompt();
         assert!(prompt.contains("- memory: 记忆检索助手"));
-        assert!(prompt.contains("- chat: 收藏夹知识库助手"));
-        assert!(prompt.contains("memory/chat"));
+        assert!(prompt.contains("- core: 本地知识库助手"));
+        assert!(prompt.contains("memory/core"));
         assert!(!prompt.contains("{agent_list}"));
     }
 
@@ -270,6 +270,6 @@ mod tests {
     fn empty_registry_routes_to_default_instantly() {
         let orchestrator = Orchestrator::new();
         let client = NeverClient;
-        assert_eq!(orchestrator.route(&client, "q"), "chat");
+        assert_eq!(orchestrator.route(&client, "q"), "core");
     }
 }

@@ -3,6 +3,7 @@
  * 纯受控组件——选中、置顶、删除全部上抛给 NotesView 编排。
  */
 
+import { confirmDelete } from "../../lib/confirm";
 import type { NoteListRow } from "../../lib/notes";
 import { SearchGlyph } from "../icons";
 
@@ -106,13 +107,12 @@ function NoteListPane({
                     aria-label="删除笔记"
                     disabled={busyId === note.id}
                     onClick={() => {
-                      if (
-                        window.confirm(
-                          `删除笔记「${note.title !== "" ? note.title : "未命名笔记"}」？历史修订将一并删除。`,
-                        )
-                      ) {
-                        onDelete(note.id);
-                      }
+                      void confirmDelete(
+                        `删除笔记「${note.title !== "" ? note.title : "未命名笔记"}」？历史修订将一并删除。`,
+                        "删除笔记",
+                      ).then((confirmed) => {
+                        if (confirmed) onDelete(note.id);
+                      });
                     }}
                   >
                     ✕

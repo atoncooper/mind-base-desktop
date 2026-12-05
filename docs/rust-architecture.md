@@ -10,19 +10,25 @@
 任何功能都要在平铺文件里找，职责边界只能靠记忆维持。
 
 现在：按**领域包（package）**分层，每个包一个目录 + `mod.rs` 门面；包内大文件再按内聚职责
-拆成子模块。重构后 199 个文件、40,776 行（增量全部来自模块头注释、门面重导出与沙箱包），
-**最大单文件 595 行、0 个文件超过 800 行**，`lib.rs` 只剩 31 行包声明。
+拆成子模块。重构基线是 199 个文件 / 40,776 行；经过 Agent v2、科研工作台、文件库等后续功能，
+当前 `src-tauri/src/` 为 **251 个 .rs / 60,027 行**，`lib.rs` 43 行、`main.rs` 6 行；
+最大单文件 1,356 行（`workspace/research/import.rs`），超过 800 行的 5 个文件都是后续功能沉淀
+（见 §7），新增代码仍按 §4 的约定继续拆分。
 
 ## 2. 包清单与依赖方向
 
 ```
 app         Tauri 外壳：Builder、启动装配、托盘、IPC 命令注册
-├── workspace   用户文档域：笔记 / 测验 / 思维导图 / 科研 / 手稿 / 文献 / 数据集
-├── agent       本地 AgentHarness：ReAct 循环、工具、会话、skills
-├── knowledge   知识链路：B 站获取 → 转写 → 切块 → 向量 / 混合检索
+├── workspace   用户文档域：笔记 / 思维导图 / 科研 / 手稿 / 文献 / 数据集 / 文件库 / 简历 / 幻灯片
+├── agent       本地 AgentHarness：ReAct 循环、工具、会话、子代理、skills
+├── knowledge   知识链路：文档获取 → 抽取 → 切块 → 向量 / 混合检索
 ├── media       本地媒体运行时：ASR（云端 + whisper）、OCR、ffmpeg、缓存
 ├── llm         出站模型访问：provider 目录、密钥、chat client、embedding、rerank
-└── infra       本地基础设施：SQLite、配置、日志、嵌入式 Python、更新器
+├── automation  长任务：supervisor / scheduler / 报告 / 日志索引
+├── repositories 数据访问层：所有业务 SQL 集中在这里
+├── toolkit     与 agent 无关的工具执行层（process / shell / git / gh）
+├── sandbox     OS 隔离原语（AppContainer / bubblewrap / seatbelt）
+└── infra       本地基础设施：SQLite、配置、日志、嵌入式 Python、SSH、更新器
 ```
 
 主依赖方向（新代码按此写）：
@@ -34,13 +40,13 @@ app  →  workspace / agent  →  repositories  →  infra
 ```
 
 - `app` 只做装配与命令注册，不写业务逻辑（这也是 `lib.rs` 只剩包声明的原因）。
-- `agent` 与 `workspace` 同层，允许互调：工具层会调 `workspace::notes` / `workspace::quiz` 的
+- `agent` 与 `workspace` 同层，允许互调：工具层会调 `workspace::notes` / `workspace::mindmap` 的
   domain 函数，`workspace::research` 会取 `agent::prompts` 的提示词。
 - `knowledge` / `media` 互不依赖：`knowledge::ingest` 需要转写就调 `media::asr`，`media` 不知道
   「知识库」的存在。
-- `repositories` 是数据访问层：已迁移域（科研 / 写作 / 文献 / 数据 / 实验）的 **SQL 只写在
-  `repositories/`**，`workspace` / `agent` 只调用类型化函数；业务不变式（如阶段单 active）放
-  `workspace` 的 service 层。
+- `repositories` 是数据访问层：已迁移域（chat / 后台任务历史 / checkpoint / 科研 / 写作 /
+  文献 / 数据 / 实验）的 **SQL 只写在 `repositories/`**，`workspace` / `agent` 只调用类型化函数；
+  业务不变式（如阶段单 active）放 `workspace` 的 service 层。
 - `infra` 是地基，原则上不反向依赖业务包。
 - `sandbox` 是独立的 OS 隔离原语包（AppContainer / bubblewrap / seatbelt），只依赖
   标准库 + `windows` crate，可被任意上层复用；它不感知 agent / tools / 配置。
@@ -53,7 +59,6 @@ app  →  workspace / agent  →  repositories  →  infra
 |------|------|----------------|
 | `infra/config.rs` | `llm::api_keys`、`media::ocr_server` | 配置校验需要代理地址规范化 + OCR 模型清单；可下沉为纯字符串校验 |
 | `infra/db/schema.rs` | `knowledge::vectors::index_tokens` | FTS 回填复用切词；应把切词下沉 `infra` 或共享类型 |
-| `infra/db/memory.rs` | `agent::agents::SearchWindowEntry` | 记忆窗口 DTO 历史落点在 agents；可下沉为共享 DTO |
 | `infra/updater`、`infra/python_runtime` | `llm::api_keys::egress_agents` / `child_proxy_env` | 所有出站流量统一走代理；应抽到 `infra/net` |
 | `llm/rerank.rs` | `knowledge::vectors::SearchHit` | 只依赖数据类型；可下沉共享 DTO |
 | `llm/api_keys/e2e.rs` | `media::asr`、`media::whisper_server`、`media::ffmpeg` | 「测试供应商配置」诊断模块，天然跨包 |
@@ -67,37 +72,37 @@ app  →  workspace / agent  →  repositories  →  infra
 
 ```
 src/
-├── main.rs                 # 二进制入口（5 行，只调 lib::run）
+├── main.rs                 # 二进制入口（6 行，只调 lib::run）
 ├── lib.rs                  # 包声明 + run() 转发到 app::run()
 ├── app/                    # Tauri 外壳
 │   ├── mod.rs              # Builder 组装（插件 / setup / window_event / run）
-│   ├── setup.rs            # 启动装配：DB、日志、prompts、ffmpeg、代理、托盘、ASR 预热
+│   ├── setup.rs            # 启动装配：DB、日志、prompts、ffmpeg、代理、进程管理员、托盘、ASR 预热
 │   ├── tray.rs             # 托盘图标 + reveal_main
-│   └── commands.rs         # 唯一的 IPC 注册表（按包分组，125 个命令）
-├── automation/             # 长时自动化任务（supervisor / log_index / report / scheduler）
+│   └── commands.rs         # 唯一的 IPC 注册表（按包分组，164 个命令）
+├── automation/             # 长时自动化任务（store / supervisor / scheduler / report / log_index）
 ├── toolkit/                # 与 agent 无关的工具执行层
 │   ├── mod.rs              #   包说明与依赖方向
 │   ├── process.rs          #   子进程执行 / 输出落文件 / 超时杀树 / 审计
 │   ├── shell.rs            #   pwsh / cmd / bash 构造与断网包装
 │   ├── git.rs              #   git action 参数构造与执行
 │   └── gh.rs               #   gh action 参数构造与执行
+├── sandbox/                # 独立 OS 隔离原语（AppContainer / bubblewrap / seatbelt）
 ├── agent/                  # Agent 域
-│   ├── harness/            # 五件套 + ReAct + 计划/交互/健康检查/子代理
-│   │   ├── mod.rs          #   Harness 单例 + 门面
-│   │   ├── lifecycle.rs / orchestrator.rs / registry.rs / runtime.rs
-│   │   ├── scheduler.rs / tasks.rs
-│   │   ├── plan.rs / interaction.rs / prompt.rs / health.rs / react.rs / subagent.rs
-│   │   └── tools/          #   工具族：knowledge / session_store / memory / context /
-│   │                       #   web / files / notes / vision / artifacts / delegate / …
-│   ├── chat/               # 会话：types / sessions / history / context / images /
-│   │                       #        streaming / summary
+│   ├── core/               # 会话与对话：context / history / sessions / streaming / summary /
+│   │                       #   live / images / relevance / types
+│   ├── harness/            # ReAct 引擎与运行时
+│   │   ├── mod.rs / react.rs / registry.rs / runtime.rs / lifecycle.rs
+│   │   ├── orchestrator.rs / scheduler.rs / tasks.rs / subagent.rs
+│   │   ├── plan.rs / interaction.rs / prompt.rs / health.rs
+│   │   ├── live_agents.rs / runtime_units.rs   # 团队 / 后台任务
+│   │   └── tools/          #   工具族：knowledge / session_store / memory / context / web /
+│   │                       #   files / notes / vision / artifacts / background / orchestrate / …
 │   ├── skills/             # skills：paths / parse / state / commands / store / install
-│   ├── agents.rs           # AgentKind 描述符
-│   ├── prompts.rs          # 提示词默认值（include_str! 自 src-tauri/prompts）
-│   └── web_search.rs       # 联网搜索工具
+│   ├── agents.rs           # 唯一内置 AgentKind（core）描述符
+│   ├── profile.rs          # 子代理 profile / depth / worker 预算
+│   └── prompts.rs          # 提示词默认值（include_str! 自 src-tauri/prompts）
 ├── knowledge/              # 知识链路
-│   ├── bilibili/           # login / favorites / content / wbi
-│   ├── ingest/             # pipeline / pages / transcribe / audio / documents / search
+│   ├── ingest/             # documents / search
 │   ├── file_ingest/        # scan / extract / ocr / documents / pipeline
 │   ├── vectors/            # store / search / fts / commands / tests
 │   ├── web_capture.rs      # URL 抓取入库
@@ -110,33 +115,32 @@ src/
 │   └── media_cache.rs
 ├── llm/                    # 模型访问
 │   ├── api_keys/           # validation / status / catalog / proxy / probe / e2e
-│   ├── client/             # types / stream / openai / anthropic / usage / vision
-│   ├── ai_providers.rs
+│   ├── client/             # types / stream / openai / anthropic / dsml / usage / vision
+│   ├── ai_providers.rs / deepseek_search.rs
 │   ├── embeddings.rs
 │   └── rerank.rs
 ├── workspace/              # 用户文档域
-│   ├── notes/              # types / markdown / revisions / anchors / store / commands
-│   ├── quiz/               # types / parse / generate / grade / history / sets / commands
+│   ├── notes/              # types / markdown / revisions / store / commands
 │   ├── mindmap/            # types / crud / snapshots / templates / icons
-│   ├── research/           # types / briefing / service / commands（SQL 在 repositories）
+│   ├── research/           # types / briefing / service / commands / import / ai / files（SQL 在 repositories）
 │   ├── literature/         # types / util / bibtex / csl / crossref / commands（SQL 在 repositories）
 │   ├── dataset/            # types / import / analysis / commands（SQL 在 repositories）
-│   ├── manuscript.rs
-│   ├── resume.rs
-│   └── slides.rs
+│   ├── manuscript.rs / manuscript_latex.rs
+│   ├── resume.rs / slides.rs
+│   └── workspaces.rs / library.rs / git_changes.rs / experiment.rs
 ├── repositories/           # 数据访问层（repository pattern：所有 SQL）
 │   ├── mod.rs              # RepoResult/RepoError + query_all/query_optional/query_one/execute/count
+│   ├── chat/               # sessions / messages / summaries
+│   ├── background_tasks.rs # 后台任务历史（按 session 隔离）
+│   ├── checkpoint.rs
 │   ├── research/           # projects / stages / events / artifacts / guidance / stats
-│   ├── manuscript.rs
-│   ├── literature.rs
-│   ├── dataset.rs
-│   └── experiment.rs
+│   └── manuscript.rs / literature.rs / dataset.rs / experiment.rs
 └── infra/                  # 基础设施
     ├── db/                 # schema / migrations / connection / data_dir / memory / commands
     ├── python_runtime/     # layout / provision / onnx / download / scripts
     ├── updater/            # types / github / download / install / plugin / commands
-    ├── ssh/                # mod / types / client / fingerprint / hosts / exec / test / session
-    ├── config.rs
+    ├── ssh/                # client / fingerprint / hosts / exec / test / session / sftp / forward / log
+    ├── config.rs / command_guard.rs / exec_log.rs / usage.rs
     ├── secret.rs           # 凭据保护（keyring 4：Win CredMgr / macOS Keychain / Linux Secret Service；DPAPI 仅历史迁移；不可用时 plain: 降级告警）
     ├── logging.rs
     └── store.rs
@@ -165,7 +169,8 @@ knowledge/ingest.rs  →  knowledge/ingest/
 4. **测试跟着被测代码走**：`#[cfg(test)] mod tests` 移到拥有被测条目的子模块；
    跨子模块的集成测试放专门的 `tests.rs`。
 5. **每个子模块一个 `//!` 头注释**：一句话说明职责，不写流水账。
-6. **单文件 ≤ 500 行**（硬上限 800）。超过说明还能再拆。
+6. **单文件 ≤ 500 行**（硬上限 800）。当前有 5 个后续功能沉淀的大文件超过 800 行（清单见 §7）；
+   触碰它们时优先就地拆子模块，不要把新逻辑继续堆进去。
 
 ## 5. 新增功能的落位
 
@@ -186,28 +191,29 @@ knowledge/ingest.rs  →  knowledge/ingest/
 
 ```bash
 cd src-tauri
-cargo check --all-targets    # 必须 0 error
-cargo test --lib             # 基线（0.2.0）：400 passed / 3 ignored
+cargo check --all-targets    # 必须 0 error / 0 warning
+cargo test --lib             # 2026-12 基线：390 passed / 3 ignored
 ```
 
 前端不用动；`npm run tauri build` 前先确保以上两条通过。
 
-## 7. 重构结果（2026-10-29）
+## 7. 规模与重构结果（2026-12-05 更新）
 
-| 指标 | 重构前 | 重构后 |
-|------|--------|--------|
-| `src/` 下 .rs 文件数 | 51 | 199 |
-| 代码总行数 | 36,467 | 40,776（+模块头/门面重导出/沙箱包，无逻辑新增） |
-| 最大单文件 | 2,763（harness/tools.rs） | 595（knowledge/bilibili/login.rs） |
-| > 800 行的文件 | 18 | 0 |
-| > 500 行的文件 | 20 | 6 |
-| `lib.rs` | 280（含启动/托盘/命令注册） | 31（只做包声明） |
-| 包（目录）数 | 2 | 7 + 每个已拆模块的子包 |
-| `cargo test --lib` | 269 passed / 3 ignored | 269 passed / 3 ignored（不变） |
+| 指标 | 重构前（2026-10） | 现在 |
+|------|------------------|------|
+| `src-tauri/src` 下 .rs 文件数 | 51 | 251 |
+| 代码总行数 | 36,467 | 60,027 |
+| 最大单文件 | 2,763（harness/tools.rs） | 1,356（`workspace/research/import.rs`） |
+| > 800 行的文件 | 18 | 5：research/import 1,356 · harness/react 1,078 · tools/academic 1,025 · workspace/manuscript 925 · core/streaming 868 |
+| > 500 行的文件 | 20 | 17 |
+| `lib.rs` | 280（含启动/托盘/命令注册） | 43（只做包声明） |
+| 包（目录）数 | 2 | 11 |
+| `cargo test --lib` | 269 passed / 3 ignored | 390 passed / 3 ignored |
 
-拆分原则：**只搬家、不重写**——函数体、错误文案、注释与测试断言逐行保留；门面重导出保证
+拆分原则没变：**只搬家、不重写**——函数体、错误文案、注释与测试断言逐行保留；门面重导出保证
 所有既有 `crate::<pkg>::<mod>::<item>` 路径与 `app/commands.rs` 的 `generate_handler!`
-注册不变（`#[tauri::command]` 生成的 `__cmd__*` 宏也一并重导出）。
+注册不变（`#[tauri::command]` 生成的 `__cmd__*` 宏也一并重导出）。行数增量主要来自
+Agent v2（子代理/团队/后台任务）、科研工作台、知识库与文件库等后续功能。
 
 > 下次再出现 > 500 行的文件，按 §4 的约定就地拆成「门面 + 子模块」，不要让它长回去。
 
@@ -254,58 +260,39 @@ tests/
 ├── sandbox/             # appcontainer / network
 ├── infra/               # exec_log / config
 ├── knowledge/           # chunker
-├── workspace/           # notes markdown / quiz parse
+├── workspace/           # notes markdown
 └── agent/               # 工具契约（唯一使用 TestHarness）
 ```
 
 分层规则：
 - **非 agent**（toolkit / sandbox / infra / knowledge / workspace）：直接调用 `pub mod toolkit`、
   `pub mod sandbox`，或经 `src/testing.rs` 的只读包装访问 `pub(crate)` 逻辑
-  （exec_log 摘要/分页/配额、chunker、markdown 消毒、quiz 解析），不初始化 agent；
+  （exec_log 摘要/分页/配额、chunker、markdown 消毒），不初始化 agent；
 - **agent 层**（`tests/agent`）：配置开关、工具注册表、cwd 边界、输出摘要、read_file 分页，
   只有这一类测试使用 `TestHarness`；
 - **单测**：纯函数 / 解析器 / 需要私有实现的逻辑仍内联 `#[cfg(test)] mod tests`（语言惯例，
   集成测试只能看到 `pub` API）。
 
-命中数（2026-10-30）：单测 276（273 passed / 3 ignored）+ tests/ 44（43 passed / 1 ignored）
-= **320 tests，0 failed**。基线命令：`cargo test`（CI 同命令）；单域 `cargo test --test <domain>`。
+命中数（2026-12-05）：`cargo test --lib` **390 passed / 3 ignored**；集成测试按域运行
+（`cargo test --test <domain>`），CI 执行 `cargo test --lib --locked`。
 
-## 10. Agent 协同与透明化（2026-10-31）
+## 10. Agent 编排（v2，当前实现）
 
-拓扑是「星型 + 一层再委托」，不是 mesh：
+> 详细说明、工具面与提示词层见 [agent-orchestration.md](agent-orchestration.md)；这里只记包内落位。
 
-| 层 | 可以委托谁 | 说明 |
-|---|---|---|
-| chat（顶层，对用户透明） | memory / note / code / search / academic / research | 用户只看到「助手处理中」，不暴露主 agent 身份 |
-| academic / research（子代理） | search / memory | 只能再委托一层；孙代理不能继续委托（结构性上限） |
-| 其他子代理 | — | 无 delegate 通道 |
-| 主 agent 自建 agent | 运行时不限（chat 工具集） | create_agent 持久化「名字 + 角色提示词」，之后 delegate_to_agent 按名字复用；list_agents 查看 |
-
-共享机制：
-
-- 同一 session_id：历史、记忆窗口、向量检索、文件目录；
-- 委托成功自动写 session findings（黑板），所有带 get_session_findings 的 agent 可读；
-- 子代理步骤以 SubStep 事件推给前端；token 用量合并回父回合；
-- 同一目标连续失败 2 次熔断（避免委托风暴）。
-
-前端可见性（默认安静，有运行才出现）：
-
-- 主 agent 名字默认隐藏，只显示进度/动作；
-- 顶栏只在「有子代理或后台任务在跑」时出现一个轻量入口（N 个 agent 运行中），
-  点开仅显示运行中的子代理与后台任务（可停止），空闲时完全不渲染；
-- 子代理运行结束发 AgentRun 事件（agent / ok / duration_ms / steps / usage），
-  前端按 agent 聚合为助手消息脚注：次数 · 总耗时 · 步数 · token；
-- 后台任务 TaskView 增加 usage（token 用量）与 elapsed/steps，面板可见；
-- 后台任务弹窗不再让用户选 agent，统一由主 agent（chat）调度；
-- 自定义 agent（create_agent）：存 SQLite（custom_agents 表），委托时把角色提示词包成任务说明，
-  与聊天共享 session/知识库/文件；可用 list_agents 列出内置 + 自定义 agent；
-- 学术工具（academic/research 可用）：
-  academic_literature（Crossref 检索 / 文献列表 / BibTeX·CSL 导入 / BibTeX 导出 / 单条核验）、
-  academic_project（项目列表 / 简报 / 阶段流转）、
-  academic_manuscript（章节列表 / 读取 / 写入，正文落 manuscript/sections/*.md）、
-  academic_evidence（数据集列表 / 数据文件导入含 Python 画像 / 分析脚本执行 / 实验记录列表 / 登记实验运行）、web_search；
-  科研工作台的 research_ask 已从单次 completion 升级为 ReAct（同一套工具 + 项目简报注入）；
-- 后台任务仍可独立运行，不阻塞当前对话。
+- **单主 Agent**：`AgentKind::Core` 是唯一内置 agent（`agent/agents.rs`）；运行时子代理由
+  `agent/profile.rs` 的 `AgentProfile` 描述（role / instructions / tools / 预算 / depth）。
+- **派生**：`spawn_agent`（单个）/ `spawn_team`（2–4 并发）由 `harness/subagent.rs` 执行；
+  `MAX_SPAWN_DEPTH = 3`、worker 默认 12 步（上限 30）；子代理看不到对话历史，任务书必须自包含。
+- **后台子代理**：`spawn_agent(background=true)` → `harness/tasks.rs`，预算（步数 / 工具调用 /
+  截止时间）在 ReAct 步边界检查；状态在「团队」面板观察，结果经 `agent_status` / `agent_result` 取回。
+- **后台任务（进程）**：`run_background` → `toolkit/process.rs::spawn_detached`，登记在
+  `harness/runtime_units.rs`（运行中）与 `repositories/background_tasks.rs`（SQLite 历史），
+  按 session_id 隔离；应用重启时 `reconcile` 遗留 running 并接管存活进程。
+- **共享**：同一 session 的历史 / 工作区 / 向量检索 / 文件目录；子代理结果写 session findings；
+  token 用量合并回父回合，前端按 agent 聚合为助手消息脚注。
+- **前端可见性**：「团队」面板只读观察（列表 / 注入 / 停止）；「后台任务」面板按会话展示运行中 +
+  历史（可看输出 / 释放）；主 agent 负责决策与最终交付，具体角色提示词随 `spawn_agent` 请求传入、不落库。
 
 ## 11. 数据访问层 repositories（2026-10-31）
 
@@ -316,12 +303,15 @@ tests/
 
 ```
 repositories/
-├── mod.rs          RepoResult/RepoError + SQLx 风格辅助函数
-├── research/       projects / stages / events / artifacts / guidance / stats
-├── manuscript.rs   manuscript_sections
-├── literature.rs   literature_refs / citations
-├── dataset.rs      datasets
-└── experiment.rs   experiment_runs
+├── mod.rs              RepoResult/RepoError + SQLx 风格辅助函数
+├── chat/               chat_sessions / chat_messages / session_summaries
+├── background_tasks.rs 后台任务历史（按 session_id 隔离）
+├── checkpoint.rs       agent_checkpoints
+├── research/           projects / stages / events / artifacts / guidance / stats
+├── manuscript.rs       manuscript_sections
+├── literature.rs       literature_refs / citations
+├── dataset.rs          datasets
+└── experiment.rs       experiment_runs
 ```
 
 - 一个表（或一个聚合）一个文件；每个查询一个函数（`find_*` / `list_*` / `insert_*` /
@@ -352,10 +342,12 @@ pub(crate) fn find(conn: &Connection, id: &str) -> RepoResult<Option<ResearchPro
 
 | 域 | 状态 |
 |----|------|
+| chat（sessions / messages / summaries）、background_tasks、checkpoint | ✅ 已迁移（业务层 0 SQL） |
 | research / manuscript / literature / dataset / experiment | ✅ 已迁移（业务层 0 SQL） |
-| notes / quiz / mindmap / automation / knowledge / agent 会话 / llm / infra | ⏳ 待迁移（仍按旧方式，后续逐域搬入 `repositories/`） |
+| notes / mindmap / automation / knowledge / llm / infra | ⏳ 待迁移（仍按旧方式，后续逐域搬入 `repositories/`） |
 
-`infra/db/{schema,migrations,memory,tests}.rs` 属于建表 / 迁移 / 测试夹具，不算业务 SQL。
+`infra/db/{schema,migrations,memory,tests}.rs` 属于建表 / 迁移 / 测试夹具，不算业务 SQL；
+`automation/store.rs` 仍有任务/运行/日志/报告表 SQL，属于上表「待迁移」范围。
 
 ## 12. SSH 子包与远程执行安全（2026-10-31）
 
@@ -414,6 +406,9 @@ SSH 从单文件 `infra/ssh.rs`（约 1080 行）拆成 `infra/ssh/` 子包，�
   **只记录输出**，不记录用户输入、密码或私钥；写入失败只警告一次，不影响终端。
 - **已知主机**：不新增后端命令，沿用 `ssh_hosts_list` / `ssh_host_trust_fingerprint` /
   `ssh_host_forget_fingerprint`（前端管理页）。
+
+> 前端：旧版远程设置页已重构，SFTP / 端口转发面板与前端封装已清理；上述后端命令保留，
+> 需要时可按同一套 `crate::infra::ssh` 接口重新接入 UI。
 
 跨平台（Windows / macOS / Linux）的构建前置、FFmpeg sidecar、凭据后端与待验证项见
 [cross-platform.md](cross-platform.md)。

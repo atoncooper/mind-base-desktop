@@ -196,6 +196,34 @@ pub(crate) fn ensure_pptx_python(data_dir: &Path) -> Result<PathBuf, String> {
     Ok(exe)
 }
 
+
+/// 确保嵌入式 Python 能 import 指定模块（缺失时 pip 安装到运行时目录）。
+/// 预览类 sidecar（openpyxl 读表 / python-pptx 读页）走这里，避免为每种
+/// 脚本再造一个 `ensure_*_python`。
+pub(crate) fn ensure_python_packages(
+    data_dir: &Path,
+    required: &[&str],
+    packages: &[&str],
+) -> Result<PathBuf, String> {
+    let exe = python_exe(data_dir);
+    if exe.is_file() && required.iter().all(|module| can_import(&exe, module)) {
+        return Ok(exe);
+    }
+    ensure_python_base(data_dir)?;
+    let exe = python_exe(data_dir);
+    if !required.iter().all(|module| can_import(&exe, module)) {
+        crate::infra::logging::info(
+            "python",
+            &format!("安装预览依赖（{}）…", packages.join(" / ")),
+        );
+        install_packages(&exe, &python_dir(data_dir), packages)?;
+    }
+    if !required.iter().all(|module| can_import(&exe, module)) {
+        return Err(format!("嵌入式 Python 缺少预览依赖：{}", required.join(" / ")));
+    }
+    Ok(exe)
+}
+
 /// 系统 Python 候选名：Windows 常用 python/py；macOS/Linux 必须是 python3。
 #[cfg(windows)]
 const SYSTEM_PYTHON_CANDIDATES: &[&str] = &["python", "python3", "py"];

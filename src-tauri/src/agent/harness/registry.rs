@@ -41,10 +41,43 @@ impl ToolOutput {
     }
 }
 
-/// Reentrant sub-agent runner installed by the top-level chat loop; the
-/// delegate tool calls it instead of reaching into agent modules directly.
-pub(crate) type DelegateFn =
-    dyn Fn(&str, &str) -> Result<(String, Vec<SubStep>), String> + Send + Sync + 'static;
+/// One spawn request: everything needed to mint a worker at run time. The
+/// lead agent fills this in through its spawn_agent / spawn_team tools.
+#[derive(Debug, Clone)]
+pub(crate) struct SpawnRequest {
+    pub role: String,
+    pub instructions: String,
+    /// Self-contained task brief — workers never see the chat history.
+    pub task: String,
+    /// Optional tool allow-list (None = the default worker set).
+    pub tools: Option<Vec<String>>,
+    pub max_steps: Option<usize>,
+    /// Detached runs return an agent id immediately and land in the task board.
+    pub background: bool,
+    /// Depth of the *caller*; the runner increments it for the child.
+    pub depth: u32,
+    /// 调用者的 run id（空 = 主 Agent），用于前端团队树。
+    pub parent_id: String,
+    /// 后台任务最长运行秒数；None/0 = 不限（默认由任务预算 600s 控制）。
+    pub max_runtime_secs: Option<u64>,
+}
+
+/// Result of one spawn: either the finished answer or a background agent id.
+#[derive(Debug, Clone)]
+pub(crate) struct SpawnOutcome {
+    pub agent_id: String,
+    pub role: String,
+    pub answer: String,
+    pub sub_steps: Vec<SubStep>,
+    pub background: bool,
+    /// 后台子代理的检查点 id（= 任务 id）；主代理可在回合结束后用它取回上下文+结果。
+    pub checkpoint_id: Option<String>,
+}
+
+/// Reentrant spawn channel installed by whoever runs an agent that is allowed
+/// to delegate further. Replaces v1's fixed-roster DelegateFn.
+pub(crate) type SpawnFn =
+    dyn Fn(SpawnRequest) -> Result<SpawnOutcome, String> + Send + Sync + 'static;
 
 /// Per-turn resources every tool may touch.
 ///
@@ -66,8 +99,24 @@ pub(crate) struct ToolContext {
     /// Which agent's ReAct loop this context serves — scopes agent-owned
     /// resources (load_prompt reads this agent's own prompt tree).
     pub agent: crate::agent::agents::AgentKind,
-    /// Present only while the chat agent's ReAct loop is running.
-    pub delegate: Option<std::sync::Arc<DelegateFn>>,
+    /// Human/UI identity of this run (role name for workers).
+    pub agent_label: String,
+    /// 本次运行的唯一 id（主 Agent = "main"），spawn 时记录父子关系。
+    pub run_id: String,
+    /// Prompt tree this run reads (main / worker / a legacy specialist name).
+    pub agent_dir: String,
+    /// Spawn channel — present while this run may delegate further (lead, and
+    /// workers below the depth cap). None means no spawning here.
+    pub spawn: Option<std::sync::Arc<SpawnFn>>,
+    /// Depth of this run (0 = lead); children inherit depth + 1.
+    pub spawn_depth: u32,
+    /// Thinking intensity (1.0 = light … 4.0 = max, continuous): scales the
+    /// step budget and appends a matching directive to the lead prompt.
+    pub intensity: f32,
+    /// Project folder bound to the conversation (Codex-style workspace).
+    /// When set, relative file paths / shell cwd / git repo resolve here
+    /// instead of the private agent-files sandbox.
+    pub workspace: Option<std::path::PathBuf>,
 }
 
 /// Wire identity of one registered tool.

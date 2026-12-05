@@ -9,10 +9,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  FAVORITES_HASH,
   HOME_HASH,
   IMPORT_HASH,
-  KNOWLEDGE_HASH,
   MINDMAP_HASH,
   NOTES_HASH,
   SETTINGS_API_HASH,
@@ -22,7 +20,6 @@ import {
 import type { PendingJump } from "../lib/router";
 import { listSessions } from "../lib/chat";
 import { listNotes } from "../lib/notes";
-import { listDocuments } from "../lib/ingest";
 import { listSkills } from "../lib/skills";
 import { SearchGlyph } from "./icons";
 
@@ -43,10 +40,8 @@ function actionEntries(): PaletteEntry[] {
     { group: "动作", title: "新建对话", subtitle: "开始一段新的知识库问答", hash: HOME_HASH, jump: { kind: "new-session" } },
     { group: "动作", title: "新建笔记", subtitle: "创建一篇空白笔记", hash: NOTES_HASH, jump: { kind: "new-note" } },
     { group: "动作", title: "打开技能管理", subtitle: "商店安装 / 本地技能配置", hash: SKILLS_HASH, jump: { kind: "view", hash: SKILLS_HASH } },
-    { group: "动作", title: "打开知识库", subtitle: "文档入库与向量管理", hash: KNOWLEDGE_HASH, jump: { kind: "view", hash: KNOWLEDGE_HASH } },
-    { group: "动作", title: "文件入库", subtitle: "导入本机文档 / 文件夹构建知识库", hash: IMPORT_HASH, jump: { kind: "view", hash: IMPORT_HASH } },
+      { group: "动作", title: "文件入库", subtitle: "导入本机文档 / 文件夹构建知识库", hash: IMPORT_HASH, jump: { kind: "view", hash: IMPORT_HASH } },
     { group: "动作", title: "打开知识导图", subtitle: "手绘思维导图，整理知识结构", hash: MINDMAP_HASH, jump: { kind: "view", hash: MINDMAP_HASH } },
-    { group: "动作", title: "打开收藏夹", subtitle: "B 站收藏夹浏览与同步", hash: FAVORITES_HASH, jump: { kind: "view", hash: FAVORITES_HASH } },
     { group: "动作", title: "打开系统设置", subtitle: "数据目录 / 存储状态", hash: SETTINGS_SYSTEM_HASH, jump: { kind: "view", hash: SETTINGS_SYSTEM_HASH } },
     { group: "动作", title: "打开 API 设置", subtitle: "对话 / ASR / 向量化密钥", hash: SETTINGS_API_HASH, jump: { kind: "view", hash: SETTINGS_API_HASH } },
   ];
@@ -74,7 +69,6 @@ function CommandPalette({ onClose, onJump }: CommandPaletteProps): React.JSX.Ele
   const [index, setIndex] = useState(0);
   const [sessions, setSessions] = useState<PaletteEntry[]>([]);
   const [notes, setNotes] = useState<PaletteEntry[]>([]);
-  const [documents, setDocuments] = useState<PaletteEntry[]>([]);
   const [skills, setSkills] = useState<PaletteEntry[]>([]);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -106,19 +100,6 @@ function CommandPalette({ onClose, onJump }: CommandPaletteProps): React.JSX.Ele
         ),
       () => undefined,
     );
-    void listDocuments().then(
-      (rows) =>
-        setDocuments(
-          rows.map((row) => ({
-            group: "文档",
-            title: row.pageTitle === "" ? row.videoTitle : `${row.videoTitle} · ${row.pageTitle}`,
-            subtitle: `知识库文档 · ${row.source}`,
-            hash: KNOWLEDGE_HASH,
-            jump: { kind: "view", hash: KNOWLEDGE_HASH },
-          })),
-        ),
-      () => undefined,
-    );
     void listSkills().then(
       (rows) =>
         setSkills(
@@ -137,7 +118,7 @@ function CommandPalette({ onClose, onJump }: CommandPaletteProps): React.JSX.Ele
   // 过滤 + 分组排序 + 每组截断，输出扁平列表供键盘导航。
   const entries = useMemo(() => {
     const normalized = query_norm(query);
-    const pools = [actionEntries(), sessions, notes, documents, skills];
+    const pools = [actionEntries(), sessions, notes, skills];
     const flat: PaletteEntry[] = [];
     for (const group of GROUP_ORDER) {
       const pool = pools.find((p) => p[0]?.group === group) ?? [];
@@ -151,7 +132,7 @@ function CommandPalette({ onClose, onJump }: CommandPaletteProps): React.JSX.Ele
       }
     }
     return flat;
-  }, [query, sessions, notes, documents, skills]);
+  }, [query, sessions, notes, skills]);
 
   // 过滤结果变化时高亮回到首位。
   useEffect(() => {

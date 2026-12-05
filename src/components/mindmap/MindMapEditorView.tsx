@@ -7,8 +7,8 @@
  * 一起覆盖写回 SQLite。画布主题跟随应用深浅档实时重配色。
  */
 
+import { confirmDelete, confirmWarning } from "../../lib/confirm";
 import { useEffect, useRef, useState } from "react";
-import { confirm } from "@tauri-apps/plugin-dialog";
 import type MindMap from "simple-mind-map";
 import type { MindMapNodeInstance } from "simple-mind-map";
 import { nodeIconList } from "simple-mind-map/src/svg/icons.js";
@@ -874,10 +874,7 @@ function MindMapEditorView({ mapId }: { mapId: string }): React.JSX.Element {
   async function removeIconPack(key: string): Promise<void> {
     const pack = iconPacksRef.current.find((item) => item.key === key);
     if (pack === undefined) return;
-    const confirmed = await confirm(
-      `删除图形包「${pack.name}」？正在使用该包图形的节点将不再显示这些图形。`,
-      { title: "删除图形包", kind: "warning" },
-    );
+    const confirmed = await confirmDelete(`删除图形包「${pack.name}」？正在使用该包图形的节点将不再显示这些图形。`, "删除图形包");
     if (!confirmed) return;
     try {
       await deleteMindMapIconPack(key);
@@ -1017,10 +1014,7 @@ function MindMapEditorView({ mapId }: { mapId: string }): React.JSX.Element {
 
   /** 编辑对话框里的「删除代码块节点」：代码即节点，整节点删除。 */
   async function deleteCodeBlockNode(node: MindMapNodeInstance): Promise<void> {
-    const confirmed = await confirm("删除这个代码块节点？它会从导图中移除，不可恢复。", {
-      title: "删除代码块节点",
-      kind: "warning",
-    });
+    const confirmed = await confirmDelete("删除这个代码块节点？它会从导图中移除，不可恢复。", "删除代码块节点");
     if (!confirmed) return;
     setCodeBlockEdit(null);
     exec("REMOVE_NODE", [node]);
@@ -1063,10 +1057,7 @@ function MindMapEditorView({ mapId }: { mapId: string }): React.JSX.Element {
 
   /** 编辑对话框里的「删除 Markdown 节点」：整节点删除。 */
   async function deleteMdNode(node: MindMapNodeInstance): Promise<void> {
-    const confirmed = await confirm("删除这个 Markdown 节点？它会从导图中移除，不可恢复。", {
-      title: "删除 Markdown 节点",
-      kind: "warning",
-    });
+    const confirmed = await confirmDelete("删除这个 Markdown 节点？它会从导图中移除，不可恢复。", "删除 Markdown 节点");
     if (!confirmed) return;
     setMdEdit(null);
     exec("REMOVE_NODE", [node]);
@@ -1133,10 +1124,7 @@ function MindMapEditorView({ mapId }: { mapId: string }): React.JSX.Element {
   }
 
   async function restoreSnapshot(snapshot: MindMapSnapshotMeta): Promise<void> {
-    const confirmed = await confirm(
-      `回滚到「${snapshot.title}」（${new Date(snapshot.createdAt * 1000).toLocaleString()}）？当前内容会先自动备份成一版。`,
-      { title: "回滚确认", kind: "warning" },
-    );
+    const confirmed = await confirmWarning(`回滚到「${snapshot.title}」（${new Date(snapshot.createdAt * 1000).toLocaleString()}）？当前内容会先自动备份成一版。`, "回滚确认");
     if (!confirmed) return;
     try {
       await doFlush();

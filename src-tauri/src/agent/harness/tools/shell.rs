@@ -13,15 +13,19 @@ use super::cli;
 use super::common::{now_secs_helper, spec};
 use super::super::registry::{LocalTool, ToolContext, ToolOutput, ToolSpec};
 
-/// cwd 解析：默认 <data_dir>/agent-files/<agent>；显式路径走文件工具同一套边界检查。
+/// cwd 解析：默认 = 会话绑定项目目录（无绑定则 <data_dir>/agent-files/<agent>）；
+/// 显式路径走文件工具同一套边界检查（相对路径在绑定项目下解析）。
 fn resolve_cwd(
     data_dir: &std::path::Path,
     ctx: &ToolContext,
     raw: Option<&str>,
 ) -> Result<PathBuf, String> {
     let resolved = match raw.map(str::trim).filter(|value| !value.is_empty()) {
-        Some(raw) => super::files::resolve_agent_path_in(data_dir, ctx.agent.name(), raw)?,
-        None => data_dir.join("agent-files").join(ctx.agent.name()),
+        Some(raw) => super::files::resolve_agent_path_in(data_dir, &ctx.agent_label, raw)?,
+        None => match ctx.workspace.clone() {
+            Some(workspace) => workspace,
+            None => data_dir.join("agent-files").join(&ctx.agent_label),
+        },
     };
     if !resolved.exists() {
         std::fs::create_dir_all(&resolved)
@@ -40,7 +44,7 @@ static SPEC_RUN_COMMAND: std::sync::LazyLock<ToolSpec> = std::sync::LazyLock::ne
         "run_command",
         "在本机执行一条 shell 命令（Windows: pwsh / cmd；Linux / macOS: bash）。\
          默认关闭，需在「系统设置 → 命令执行」开启后才能调用。\
-         安全边界：cwd 只能落在应用数据目录内（默认 <data_dir>/agent-files/<agent>/），越界被拒；\
+         安全边界：绑定项目目录的会话默认在项目里执行（相对 cwd 相对项目解析）；未绑定时会话默认 <data_dir>/agent-files/<agent>/；越界被拒。\
          命令本身继承当前用户权限，可读写用户有权访问的路径（工具层无法强制文件隔离）。\
          network=inherit 继承网络（默认）；network=off 尽力断网执行：Linux 用 unshare -n、macOS 用 sandbox-exec，Windows 不支持会直接报错。\
          输出策略：stdout/stderr **直接写入 <data_dir>/logs/exec/ 下的日志文件**，本工具只回传\
@@ -114,7 +118,8 @@ impl LocalTool for RunCommandTool {
         let cwd = resolve_cwd(&data_dir, ctx, value.get("cwd").and_then(Value::as_str))?;
         let log_dir = process::log_root(&data_dir);
 
-        let capture = shell::run(
+        // run_tracked：登记到进程管理员；后台任务面板可看输入与输出尾部。
+        let capture = shell::run_tracked(
             &command,
             shell_kind,
             network,
@@ -122,6 +127,7 @@ impl LocalTool for RunCommandTool {
             Duration::from_millis(timeout),
             &log_dir,
             "shell",
+            &ctx.session_id,
         )?;
         process::write_audit(
             &data_dir,

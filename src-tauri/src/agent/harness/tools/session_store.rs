@@ -25,17 +25,28 @@ fn conversations_root(ctx: &ToolContext) -> Result<PathBuf, String> {
 
 fn render_index_digest(records: &[Value], limit: usize) -> Vec<String> {
     let mut lines = Vec::new();
-    for record in records.iter().rev().take(limit) {
+    for (age, record) in records.iter().rev().take(limit).enumerate() {
         let turn_id = record["turn_id"].as_str().unwrap_or("?");
         let preview = record["q_preview"].as_str().unwrap_or("");
         let summary = record["summary"].as_str().unwrap_or("");
         let status = record["status"].as_str().unwrap_or("completed");
         lines.push(format!(
-            "- [{turn_id} · {status}] 问：{preview} → {summary}"
+            "- [age={age} · {turn_id} · {status}] 问：{preview} → {summary}"
         ));
     }
     lines
 }
+
+/// turn 在历史中的 age（0 = 最近一轮）。
+fn age_of_turn(records: &[Value], turn_id: &str) -> Option<usize> {
+    records
+        .iter()
+        .rev()
+        .position(|record| record["turn_id"].as_str() == Some(turn_id))
+}
+
+const AGE_LEGEND: &str = "说明：age=0 表示距当前最近的一轮问答，age=1 是再往前一轮，数字越大越早；\
+这是时间距离编号，不是会话顺序，也不是消息条数。引用时请写「第 N 轮之前（age=N）」。";
 
 pub(crate) struct ListHistoryTool;
 
@@ -55,7 +66,7 @@ impl LocalTool for ListHistoryTool {
         }
         let lines = render_index_digest(&records, limit);
         Ok(ToolOutput::text(format!(
-            "【会话历史索引 — 总结清单（新→旧）；需要全文时用 read_turn(turn_id, \"full\")】\n{}",
+            "【会话历史索引 — 历史问答，不是本轮内容】\n{AGE_LEGEND}\n{}（新→旧，age 从 0 递增）；需要全文时用 read_turn(turn_id, \"full\")",
             lines.join("\n")
         )))
     }
@@ -91,9 +102,12 @@ impl LocalTool for ReadTurnTool {
             .find(|record| record["turn_id"].as_str() == Some(turn_id.as_str()))
             .ok_or_else(|| format!("未找到 turn `{turn_id}`；可用清单见 list_history"))?;
 
+        let age = age_of_turn(&records, &turn_id)
+            .map(|value| format!("age={value}"))
+            .unwrap_or_else(|| "age=?".to_string());
         if section == "summary" {
             return Ok(ToolOutput::text(format!(
-                "[{turn_id} · {}]\n{}",
+                "[{age} · {turn_id} · {}]（历史问答，不是本轮内容）\n{}",
                 record["agent"].as_str().unwrap_or("?"),
                 record["summary"].as_str().unwrap_or("")
             )));
@@ -105,7 +119,7 @@ impl LocalTool for ReadTurnTool {
         let user_text = crate::infra::store::read_span(&root, &user)?;
         let resp_text = crate::infra::store::read_span(&root, &resp)?;
         Ok(ToolOutput::text(format!(
-            "{user_text}\n\n---\n\n{resp_text}"
+            "[{age} · {turn_id}]（历史问答全文，不是本轮内容）\n{user_text}\n\n---\n\n{resp_text}"
         )))
     }
 }
@@ -286,3 +300,22 @@ static SPEC_SEARCH_CONTENT: std::sync::LazyLock<ToolSpec> = std::sync::LazyLock:
         }),
     )
 });
+
+#[cfg(test)]
+mod age_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn index_ages_count_backwards_from_newest() {
+        let records = vec![
+            json!({"turn_id": "t1", "q_preview": "第一问", "summary": "S1", "status": "completed"}),
+            json!({"turn_id": "t2", "q_preview": "第二问", "summary": "S2", "status": "completed"}),
+        ];
+        let lines = render_index_digest(&records, 10);
+        assert!(lines[0].contains("age=0") && lines[0].contains("t2"), "{lines:?}");
+        assert!(lines[1].contains("age=1") && lines[1].contains("t1"), "{lines:?}");
+        assert_eq!(age_of_turn(&records, "t2"), Some(0));
+        assert_eq!(age_of_turn(&records, "t1"), Some(1));
+    }
+}

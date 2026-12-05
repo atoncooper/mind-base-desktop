@@ -7,6 +7,7 @@
  * 与 Web 版技能包格式互通。
  */
 
+import { confirmDelete } from "../lib/confirm";
 import { useCallback, useEffect, useState } from "react";
 import { pickDirectory } from "../lib/data-dir";
 import {
@@ -202,7 +203,11 @@ function SkillsView(): React.JSX.Element {
   }
 
   async function remove(skill: SkillMeta): Promise<void> {
-    if (!window.confirm(`卸载技能「${skill.name}」？其文件夹将被删除。`)) return;
+    const confirmed = await confirmDelete(
+      `卸载技能「${skill.name}」？其文件夹将被删除。`,
+      "卸载技能",
+    );
+    if (!confirmed) return;
     setBusy(true);
     setFeedback(null);
     try {

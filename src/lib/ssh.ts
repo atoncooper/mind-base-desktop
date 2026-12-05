@@ -84,35 +84,6 @@ export interface SshClosedEvent {
   reason: string;
 }
 
-/** One entry in a remote directory (returned by `sftp_list`). */
-export interface SftpEntry {
-  name: string;
-  /** Absolute remote path (POSIX separators). */
-  path: string;
-  isDir: boolean;
-  /** File size in bytes (0 for directories). */
-  size: number;
-  /** Unix epoch seconds; 0 when unknown. */
-  modifiedAt: number;
-}
-
-/** Result of a completed SFTP upload/download. */
-export interface SftpTransferResult {
-  bytes: number;
-}
-
-/** One active local port forward of an interactive session. */
-export interface SshForwardInfo {
-  id: string;
-  /** Local listening port on 127.0.0.1. */
-  localPort: number;
-  /** Remote target host. */
-  remoteHost: string;
-  remotePort: number;
-  /** Unix epoch seconds. */
-  createdAt: number;
-}
-
 /** Read the configured SSH hosts (empty when none are configured). */
 export function listSshHosts(): Promise<SshHostConfig[]> {
   return invoke<SshHostConfig[]>("ssh_hosts_list");
@@ -186,66 +157,4 @@ export function disconnectSsh(sessionId: string): Promise<void> {
 /** List the sessions that are currently alive on the backend. */
 export function listSshSessions(): Promise<SshSessionInfo[]> {
   return invoke<SshSessionInfo[]>("ssh_sessions_list");
-}
-
-// --- SFTP 文件传输 ----------------------------------------------------------
-
-/** List one remote directory (directories first, sorted by name). */
-export function sftpList(sessionId: string, path: string): Promise<SftpEntry[]> {
-  return invoke<SftpEntry[]>("sftp_list", { sessionId, path });
-}
-
-/** Download a remote file to a local path (parent directory auto-created). */
-export function sftpDownload(
-  sessionId: string,
-  remotePath: string,
-  localPath: string,
-): Promise<SftpTransferResult> {
-  return invoke<SftpTransferResult>("sftp_download", { sessionId, remotePath, localPath });
-}
-
-/** Upload a local file to a remote path (the remote directory must exist). */
-export function sftpUpload(
-  sessionId: string,
-  localPath: string,
-  remotePath: string,
-): Promise<SftpTransferResult> {
-  return invoke<SftpTransferResult>("sftp_upload", { sessionId, localPath, remotePath });
-}
-
-/** Create one remote directory. */
-export function sftpMkdir(sessionId: string, path: string): Promise<void> {
-  return invoke<void>("sftp_mkdir", { sessionId, path });
-}
-
-/** Delete one remote file (directories are rejected by the backend). */
-export function sftpDelete(sessionId: string, path: string): Promise<void> {
-  return invoke<void>("sftp_delete", { sessionId, path });
-}
-
-// --- 本地端口转发（127.0.0.1:localPort → remoteHost:remotePort） ------------
-
-/** Add one local port forward to an interactive session. */
-export function addSshForward(
-  sessionId: string,
-  localPort: number,
-  remoteHost: string,
-  remotePort: number,
-): Promise<SshForwardInfo> {
-  return invoke<SshForwardInfo>("ssh_forward_add", {
-    sessionId,
-    localPort,
-    remoteHost,
-    remotePort,
-  });
-}
-
-/** Remove one local port forward (releases the local port). */
-export function removeSshForward(sessionId: string, forwardId: string): Promise<void> {
-  return invoke<void>("ssh_forward_remove", { sessionId, forwardId });
-}
-
-/** List the active local port forwards of one session. */
-export function listSshForwards(sessionId: string): Promise<SshForwardInfo[]> {
-  return invoke<SshForwardInfo[]>("ssh_forward_list", { sessionId });
 }

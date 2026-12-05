@@ -7,7 +7,7 @@
  *
  * 进度经 Tauri Channel 实时回推：队列里每个文件维护独立状态徽章
  * （等待 / 处理中 / 已入库 / 失败），总进度条按已完成文件数推进。
- * 与视频入库一致为单 flight：运行期间锁定所有入口按钮。
+ * 与文件入库一致为单 flight：运行期间锁定所有入口按钮。
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -30,8 +30,8 @@ import type { DocumentRow } from "../../lib/ingest";
 import { openResolvedLink } from "../../lib/linkify";
 import { SearchGlyph } from "../icons";
 import { toErrorMessage } from "../../lib/updater";
+import { confirmDelete } from "../../lib/confirm";
 import { useToast } from "../../lib/toast";
-import { KNOWLEDGE_HASH, navigate } from "../../lib/router";
 
 /** Per-file step labels, matching the video pipeline's vocabulary. */
 const STEP_LABELS: Record<string, string> = {
@@ -524,6 +524,11 @@ function ImportView() {
 
   async function removeRecord(docId: string): Promise<void> {
     if (busyRecordId !== "") return;
+    const confirmed = await confirmDelete(
+      "删除这条入库记录？对应的文档、切块与向量都会移除，不可恢复。",
+      "删除入库记录",
+    );
+    if (!confirmed) return;
     setBusyRecordId(docId);
     try {
       await deleteDocument(docId);
@@ -876,11 +881,6 @@ function ImportView() {
                   {summary.skipped > 0 ? ` · 重复跳过 ${summary.skipped}` : ""} · 失败{" "}
                   {summary.failed}
                 </span>
-                <span className="ingest__actions">
-                  <button type="button" className="button" onClick={() => navigate(KNOWLEDGE_HASH)}>
-                    前往知识库
-                  </button>
-                </span>
               </div>
             )}
 
@@ -925,7 +925,7 @@ function ImportView() {
         </h2>
 
         <p className="hint-text">
-          本机文档的入库历史（视频在「知识库」页管理）。删除记录会同时清除其向量；删除后同一文件可重新入库。
+          本机文档的入库历史。删除记录会同时清除其向量；删除后同一文件可重新入库。
         </p>
 
         {records !== null && records.length > 0 && (

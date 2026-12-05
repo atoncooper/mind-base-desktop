@@ -398,8 +398,14 @@ mod tests {
             embed_client: None,
             chat_client: None,
             session_id: "test".to_string(),
-            agent: crate::agent::agents::AgentKind::Research,
-            delegate: None,
+            agent: crate::agent::agents::AgentKind::Core,
+            run_id: "academic-code-test".to_string(),
+            agent_label: "research".to_string(),
+            agent_dir: "research".to_string(),
+            intensity: 2.0,
+            spawn: None,
+            spawn_depth: 0,
+            workspace: None,
         };
         (ctx, data_dir, project_id)
     }

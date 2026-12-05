@@ -8,7 +8,12 @@ use rusqlite::Connection;
 /// runs on its own and "duplicate column" failures are silently accepted —
 /// that error *is* the success state for an already-migrated database.
 /// Anything else is logged but never fatal (startup must self-heal).
-const COLUMN_MIGRATIONS: [&str; 9] = [
+const COLUMN_MIGRATIONS: [&str; 17] = [
+    "ALTER TABLE session_summaries ADD COLUMN message_count INTEGER NOT NULL DEFAULT 0;",
+    "ALTER TABLE session_summaries ADD COLUMN epoch INTEGER NOT NULL DEFAULT 0;",
+    "ALTER TABLE chat_sessions ADD COLUMN context_epoch INTEGER NOT NULL DEFAULT 0;",
+    "ALTER TABLE chat_messages ADD COLUMN epoch INTEGER NOT NULL DEFAULT 0;",
+    "ALTER TABLE session_findings ADD COLUMN epoch INTEGER NOT NULL DEFAULT 0;",
     "ALTER TABLE api_keys ADD COLUMN base_url TEXT NOT NULL DEFAULT '';",
     "ALTER TABLE api_keys ADD COLUMN model TEXT NOT NULL DEFAULT '';",
     "ALTER TABLE documents ADD COLUMN source_type TEXT NOT NULL DEFAULT 'video';",
@@ -18,6 +23,9 @@ const COLUMN_MIGRATIONS: [&str; 9] = [
     "ALTER TABLE manuscript_sections ADD COLUMN document_id TEXT NOT NULL DEFAULT '';",
     "ALTER TABLE chat_messages ADD COLUMN reasoning TEXT NOT NULL DEFAULT '';",
     "ALTER TABLE manuscript_documents ADD COLUMN source_path TEXT NOT NULL DEFAULT '';",
+    "ALTER TABLE chat_sessions ADD COLUMN workspace_dir TEXT NOT NULL DEFAULT '';",
+    "ALTER TABLE chat_sessions ADD COLUMN research_project_id TEXT NOT NULL DEFAULT '';",
+    "ALTER TABLE chat_sessions ADD COLUMN git_baseline TEXT NOT NULL DEFAULT '';",
 ];
 
 /// Apply [`COLUMN_MIGRATIONS`], tolerating already-applied ones.
@@ -30,6 +38,44 @@ pub(super) fn run_column_migrations(conn: &Connection) {
             }
             eprintln!("[db] column migration failed ({statement}): {text}");
         }
+    }
+}
+
+/// 一次性清理：功能下线后仍留在旧库里的表。B 站集成移除后，登录态表
+/// （明文 SESSDATA / bili_jct 等 cookie）与视频锚点表已无读写方；v2 的
+/// 动态子代理取代了自定义 agent，custom_agents 同理；memory agent 下线后
+/// memory_windows 也不再被读写。直接 DROP 以免陈旧数据/凭据长期滞留本地库。
+/// 幂等（`IF EXISTS`），失败只记日志，与其它迁移一致——启动必须自愈。
+pub(super) fn drop_retired_tables(conn: &Connection) {
+    for table in [
+        "note_anchors",
+        "bili_session",
+        "custom_agents",
+        "memory_windows",
+    ] {
+        let statement = format!("DROP TABLE IF EXISTS {table};");
+        if let Err(err) = conn.execute_batch(&statement) {
+            eprintln!("[db] drop {table} failed: {err}");
+        }
+    }
+}
+
+/// 合并两张摘要表：`session_summary_docs`（手动「总结对话」）并入
+/// `session_summaries`（跨轮压缩摘要），统一由压缩/总结两处读写。
+///
+/// 幂等：只补不覆盖（已有压缩摘要的会话保留压缩版本），迁移后删旧表。
+pub(super) fn merge_summary_tables(conn: &Connection) {
+    let copy = "INSERT INTO session_summaries(
+                    session_id, summary, kept_count, compressed_count, updated_at, message_count)
+                 SELECT session_id, content, 0, message_count, created_at, message_count
+                 FROM session_summary_docs
+                 WHERE session_id NOT IN (SELECT session_id FROM session_summaries);";
+    if let Err(err) = conn.execute_batch(copy) {
+        eprintln!("[db] merge summaries failed: {err}");
+        return;
+    }
+    if let Err(err) = conn.execute_batch("DROP TABLE IF EXISTS session_summary_docs;") {
+        eprintln!("[db] drop session_summary_docs failed: {err}");
     }
 }
 
@@ -392,5 +438,43 @@ mod tests {
             )
             .expect("legacy row source_path");
         assert_eq!(source_path, "", "历史文档默认空 source_path");
+    }
+}
+
+#[cfg(test)]
+mod summary_merge_tests {
+    use super::*;
+
+    #[test]
+    fn merge_summary_tables_copies_docs_into_summaries_and_drops_old_table() {
+        let conn = Connection::open_in_memory().expect("memory db");
+        conn.execute_batch(
+            "CREATE TABLE session_summaries(
+                 session_id TEXT PRIMARY KEY, summary TEXT NOT NULL,
+                 kept_count INTEGER NOT NULL, compressed_count INTEGER NOT NULL,
+                 updated_at INTEGER NOT NULL, message_count INTEGER NOT NULL DEFAULT 0);
+             CREATE TABLE session_summary_docs(
+                 session_id TEXT PRIMARY KEY, content TEXT NOT NULL,
+                 message_count INTEGER NOT NULL, created_at INTEGER NOT NULL);
+             INSERT INTO session_summary_docs VALUES('s1', '手动总结', 8, 100);
+             INSERT INTO session_summary_docs VALUES('s2', '旧版总结', 4, 90);",
+        )
+        .expect("fixtures");
+        merge_summary_tables(&conn);
+        let rows: Vec<(String, String, i64)> = conn
+            .prepare("SELECT session_id, summary, message_count FROM session_summaries ORDER BY session_id")
+            .expect("prepare")
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .expect("query")
+            .collect::<Result<_, _>>()
+            .expect("rows");
+        assert_eq!(rows, vec![
+            ("s1".to_string(), "手动总结".to_string(), 8),
+            ("s2".to_string(), "旧版总结".to_string(), 4),
+        ]);
+        let old_table: i64 = conn
+            .query_row("SELECT COUNT(*) FROM sqlite_master WHERE name='session_summary_docs'", [], |row| row.get(0))
+            .expect("count");
+        assert_eq!(old_table, 0, "old table dropped");
     }
 }

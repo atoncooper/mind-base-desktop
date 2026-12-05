@@ -76,7 +76,13 @@ impl TestHarness {
             chat_client: None,
             session_id: "e2e".to_string(),
             agent,
-            delegate: None,
+            agent_label: agent.name().to_string(),
+            run_id: format!("test-{}", agent.name()),
+            agent_dir: crate::agent::prompts::agent_dir(agent).to_string(),
+            intensity: 2.0,
+            spawn: None,
+            spawn_depth: 0,
+            workspace: None,
         };
         let tool = crate::agent::harness::harness()
             .tool(tool)
@@ -104,13 +110,7 @@ impl Drop for TestHarness {
 fn parse_agent(name: &str) -> Result<crate::agent::agents::AgentKind, String> {
     use crate::agent::agents::AgentKind;
     match name.trim().to_ascii_lowercase().as_str() {
-        "chat" => Ok(AgentKind::Chat),
-        "memory" => Ok(AgentKind::Memory),
-        "note" => Ok(AgentKind::Note),
-        "code" => Ok(AgentKind::Code),
-        "search" => Ok(AgentKind::Search),
-        "academic" => Ok(AgentKind::Academic),
-        "research" => Ok(AgentKind::Research),
+        "main" | "chat" => Ok(AgentKind::Core),
         other => Err(format!("unknown agent for test harness: {other}")),
     }
 }
@@ -201,25 +201,6 @@ impl TestHarness {
     }
 }
 
-/// 自定义 agent 断言辅助（create_agent 工具 / 存储层测试用）。
-impl TestHarness {
-    pub fn custom_agent_names(&self) -> Vec<String> {
-        let conn = self.db.conn.lock().expect("db lock");
-        crate::agent::custom_agents::list(&conn)
-            .expect("list custom agents")
-            .into_iter()
-            .map(|agent| agent.name)
-            .collect()
-    }
-
-    pub fn custom_agent_prompt(&self, name: &str) -> Option<String> {
-        let conn = self.db.conn.lock().expect("db lock");
-        crate::agent::custom_agents::get_by_name(&conn, name)
-            .expect("get custom agent")
-            .map(|agent| agent.system_prompt)
-    }
-}
-
 /// 读取当前 shell_enabled 开关（配置持久化断言用）。
 impl TestHarness {
     pub fn shell_enabled(&self) -> bool {
@@ -280,11 +261,6 @@ pub fn chunk_text(
 /// 笔记 Markdown 服务端消毒（notes::markdown 的对外包装）。
 pub fn sanitize_markdown(markdown: &str) -> String {
     crate::workspace::notes::sanitize_markdown(markdown)
-}
-
-/// quiz 模型回复解析（quiz::parse 的对外包装）。
-pub fn parse_quiz_questions(reply: &str) -> Result<Vec<serde_json::Value>, String> {
-    crate::workspace::quiz::parse_questions_reply(reply)
 }
 
 // ---------------------------------------------------------------------------

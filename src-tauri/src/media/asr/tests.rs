@@ -195,7 +195,7 @@ fn multipart_body_layout_has_file_last() {
 }
 
 #[test]
-fn mime_guess_covers_bilibili_containers() {
+fn mime_guess_covers_streaming_containers() {
     assert_eq!(guess_audio_mime("x.m4s"), "audio/mp4");
     assert_eq!(guess_audio_mime("X.M4A"), "audio/mp4");
     assert_eq!(guess_audio_mime("x.mp3"), "audio/mpeg");

@@ -85,26 +85,6 @@ export function ChevronRightGlyph(): React.JSX.Element {
   );
 }
 
-/** 左侧栏面板 glyph（写作台左栏开关）。 */
-export function PanelLeftGlyph(): React.JSX.Element {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
-      <path d="M9.5 4.5v15" />
-    </svg>
-  );
-}
-
-/** 右侧栏面板 glyph（写作台大纲开关）。 */
-export function PanelRightGlyph(): React.JSX.Element {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
-      <path d="M14.5 4.5v15" />
-    </svg>
-  );
-}
-
 /** 勾选 glyph（复制成功反馈）。 */
 export function CheckGlyph(): React.JSX.Element {
   return (

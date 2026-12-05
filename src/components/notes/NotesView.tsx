@@ -11,9 +11,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  addAnchor,
   createNote,
-  deleteAnchor,
   deleteNote,
   getNote,
   listNotes,
@@ -48,7 +46,7 @@ function NotesView({ pending, onPendingConsumed }: NotesViewProps): React.JSX.El
   const [activeId, setActiveId] = useState<string | null>(null);
   const [detail, setDetail] = useState<NoteDetail | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [mode, setMode] = useState<EditorMode>("edit");
+  const [mode, setMode] = useState<EditorMode>("rich");
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
   const [viewError, setViewError] = useState("");
   const [busyId, setBusyId] = useState("");
@@ -242,27 +240,6 @@ function NotesView({ pending, onPendingConsumed }: NotesViewProps): React.JSX.El
     }
   }
 
-  async function handleAddAnchor(input: string): Promise<void> {
-    if (activeId === null) return;
-    try {
-      const anchor = await addAnchor(activeId, input);
-      setDetail((prev) => (prev !== null ? { ...prev, anchors: [...prev.anchors, anchor] } : prev));
-    } catch (err) {
-      setViewError(toErrorMessage(err));
-    }
-  }
-
-  async function handleDeleteAnchor(anchorId: string): Promise<void> {
-    try {
-      await deleteAnchor(anchorId);
-      setDetail((prev) =>
-        prev !== null ? { ...prev, anchors: prev.anchors.filter((a) => a.id !== anchorId) } : prev,
-      );
-    } catch (err) {
-      setViewError(toErrorMessage(err));
-    }
-  }
-
   function toggleRevisions(): void {
     const next = !revisionsOpen;
     setRevisionsOpen(next);
@@ -316,8 +293,8 @@ function NotesView({ pending, onPendingConsumed }: NotesViewProps): React.JSX.El
           title={draft.title}
           content={draft.content}
           mode={mode}
+          noteId={activeId ?? ""}
           saveStatus={saveStatus}
-          anchors={detail.anchors}
           pinned={detail.pinned}
           revisionsOpen={revisionsOpen}
           revisions={revisions}
@@ -331,8 +308,6 @@ function NotesView({ pending, onPendingConsumed }: NotesViewProps): React.JSX.El
           onDelete={() => {
             if (activeId !== null) void handleDelete(activeId);
           }}
-          onAddAnchor={(input) => void handleAddAnchor(input)}
-          onDeleteAnchor={(anchorId) => void handleDeleteAnchor(anchorId)}
           onToggleRevisions={toggleRevisions}
           onRestoreRevision={(revisionId) => void handleRestore(revisionId)}
         />

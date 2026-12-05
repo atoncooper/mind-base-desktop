@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "mind-base-desktop",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "identifier": "io.github.atoncooper.mindbase",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -13,12 +13,18 @@
     "windows": [
       {
         "title": "MindBase Desktop",
-        "width": 800,
-        "height": 600
+        "width": 1320,
+        "height": 880,
+        "minWidth": 960,
+        "minHeight": 640
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost data: blob:",
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["$APPDATA/**", "$APPLOCALDATA/**", "$TEMP/**"]
+      }
     }
   },
   "bundle": {
@@ -26,7 +32,7 @@
     "targets": "all",
     "createUpdaterArtifacts": true,
     "externalBin": ["binaries/ffmpeg", "binaries/ffprobe"],
-    "resources": ["scripts/whisper_server.py", "scripts/doc_extract.py", "scripts/ocr_extract.py", "scripts/pptx_build.py", "scripts/dataset_profile.py", "scripts/build_docx.py", "scripts/docx_preview.py", "scripts/docx_math.py", "scripts/pdf_page.py"],
+    "resources": ["scripts/whisper_server.py", "scripts/doc_extract.py", "scripts/ocr_extract.py", "scripts/pptx_build.py", "scripts/dataset_profile.py", "scripts/build_docx.py", "scripts/docx_preview.py", "scripts/docx_math.py", "scripts/xlsx_preview.py", "scripts/pptx_preview.py", "scripts/pdf_page.py", "scripts/math_sym.py", "scripts/math_plot.py"],
     "windows": {
       "nsis": {
         "installMode": "currentUser",

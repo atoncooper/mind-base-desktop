@@ -9,16 +9,6 @@ import type { ResearchProject } from "../../../lib/research";
 /** 终端连接状态（连接中时禁止重复点击）。 */
 export type ConnState = "disconnected" | "connecting" | "connected";
 
-/** 右侧面板 tab：终端 / 文件（SFTP）/ 端口转发 / 主机指纹。 */
-export type RightTab = "terminal" | "files" | "forwards" | "hosts";
-
-export const RIGHT_TABS: ReadonlyArray<{ id: RightTab; label: string }> = [
-  { id: "terminal", label: "终端" },
-  { id: "files", label: "文件" },
-  { id: "forwards", label: "转发" },
-  { id: "hosts", label: "主机指纹" },
-];
-
 /** TerminalPanel 暴露给会话控制器的命令式接口（xterm 生命周期留在面板内）。 */
 export interface TerminalPanelHandle {
   /** 连接前：清空缓存、标记 connecting、reset + fit。 */
@@ -166,20 +156,6 @@ export interface FingerprintMismatch {
   retry: "connect" | "test";
 }
 
-/** 拼接远端 POSIX 路径。 */
-export function joinRemotePath(dir: string, name: string): string {
-  if (dir === "" || dir === "/") return "/" + name;
-  return dir.endsWith("/") ? dir + name : dir + "/" + name;
-}
-
-/** 上级远端目录（根目录返回自身）。 */
-export function parentRemotePath(path: string): string {
-  const trimmed = path.replace(/\/+$/, "");
-  if (trimmed === "") return "/";
-  const index = trimmed.lastIndexOf("/");
-  return index <= 0 ? "/" : trimmed.slice(0, index);
-}
-
 /** 本地路径的文件名（兼容 Windows 反斜杠）。 */
 export function baseName(path: string): string {
   const trimmed = path.replace(/[\\/]+$/, "");
@@ -199,24 +175,6 @@ export function formatBytes(size: number): string {
     unit += 1;
   }
   return (value >= 10 ? value.toFixed(0) : value.toFixed(1)) + " " + units[unit];
-}
-
-/** 远端修改时间（epoch 秒 → 本地时间，0 显示破折号）。 */
-export function formatRemoteTime(timestamp: number): string {
-  if (!Number.isFinite(timestamp) || timestamp <= 0) return "—";
-  const date = new Date(timestamp * 1000);
-  const pad = (value: number): string => String(value).padStart(2, "0");
-  return (
-    date.getFullYear() +
-    "-" +
-    pad(date.getMonth() + 1) +
-    "-" +
-    pad(date.getDate()) +
-    " " +
-    pad(date.getHours()) +
-    ":" +
-    pad(date.getMinutes())
-  );
 }
 
 /** Tauri WebView 下剪贴板权限不稳，统一带 execCommand 兜底。 */

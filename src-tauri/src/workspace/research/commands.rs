@@ -194,10 +194,10 @@ pub async fn research_ask(
         )
     };
 
-    let base = crate::agent::prompts::load_base(&data_dir, crate::agent::agents::AgentKind::Research);
+    let base = crate::agent::prompts::load_base(&data_dir, "research");
     let stage_prompt = crate::agent::prompts::read_prompt_body(
         &data_dir,
-        crate::agent::agents::AgentKind::Research,
+        "research",
         stage_prompt_name(&current_stage),
     )
     .unwrap_or_default();
@@ -236,9 +236,9 @@ pub async fn research_ask(
     let client_for_run = client.clone();
     let embed_for_run = embed_client.clone();
     let answer = tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
-        let mut noop_step = |_: u32, _: &str, _: &str| {};
-        let (answer, _steps, _usage) = crate::agent::harness::run_sub_agent(
-            crate::agent::agents::AgentKind::Research,
+        let mut noop_step = |_info: crate::agent::harness::StepInfo<'_>| {};
+        let (answer, _steps, _usage) = crate::agent::harness::run_kind_agent(
+            crate::agent::agents::AgentKind::Core,
             &app_for_run,
             &client_for_run,
             embed_for_run.as_ref(),

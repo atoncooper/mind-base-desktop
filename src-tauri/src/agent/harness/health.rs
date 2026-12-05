@@ -37,15 +37,7 @@ pub fn harness_health() -> serde_json::Value {
 /// 「工具清单」 card in the agent status pane.
 #[tauri::command]
 pub fn harness_tools() -> serde_json::Value {
-    const KINDS: [AgentKind; 7] = [
-        AgentKind::Chat,
-        AgentKind::Memory,
-        AgentKind::Note,
-        AgentKind::Code,
-        AgentKind::Search,
-        AgentKind::Academic,
-        AgentKind::Research,
-    ];
+    const KINDS: [AgentKind; 1] = [AgentKind::Core];
     let entries: Vec<serde_json::Value> = harness()
         .runtime
         .tool_specs()

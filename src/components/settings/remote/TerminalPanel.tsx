@@ -12,13 +12,12 @@ import "@xterm/xterm/css/xterm.css";
 import type { SshClosedEvent, SshOutputEvent, SshSessionInfo } from "../../../lib/ssh";
 import { copyText } from "./shared";
 import type { ConnState, TerminalPanelHandle } from "./shared";
-import TerminalCommandBar from "./TerminalCommandBar";
 
-/** 终端字号记忆（12–18，默认 14）。 */
-const FONT_SIZE_KEY = "mb.ssh.terminal-font-size";
+/** 终端字号记忆（12–24，默认 16：命令行场景更易读）。 */
+const FONT_SIZE_KEY = "mb.ssh.terminal-font-size-v2";
 const MIN_FONT_SIZE = 12;
-const MAX_FONT_SIZE = 18;
-const DEFAULT_FONT_SIZE = 14;
+const MAX_FONT_SIZE = 24;
+const DEFAULT_FONT_SIZE = 16;
 
 function loadTerminalFontSize(): number {
   try {
@@ -75,8 +74,6 @@ export interface TerminalPanelProps {
   /** 远端关闭事件（父级清理会话状态）。 */
   onClosed: (reason: string) => void;
   onDisconnect: () => void;
-  /** 用系统应用打开日志文件（父级调用 opener）。 */
-  onOpenLog: (path: string) => void;
 }
 
 const TerminalPanel = forwardRef<TerminalPanelHandle, TerminalPanelProps>(
@@ -94,7 +91,6 @@ const TerminalPanel = forwardRef<TerminalPanelHandle, TerminalPanelProps>(
       onResize,
       onClosed,
       onDisconnect,
-      onOpenLog,
     } = props;
     const hostRef = useRef<HTMLDivElement | null>(null);
     const termRef = useRef<Terminal | null>(null);
@@ -197,7 +193,6 @@ const TerminalPanel = forwardRef<TerminalPanelHandle, TerminalPanelProps>(
       term.open(container);
       termRef.current = term;
       fitRef.current = fit;
-      term.writeln("远程终端就绪。选择左侧会话并点击「连接」开始。");
 
       const dataSub = term.onData((data) => onInputRef.current(data));
 
@@ -393,8 +388,6 @@ const TerminalPanel = forwardRef<TerminalPanelHandle, TerminalPanelProps>(
       );
     }
 
-    const logPath = session?.logPath ?? "";
-
     return (
       <div className="remote-tabpane remote-terminal" hidden={!active}>
         <div className="remote-terminal__bar">
@@ -435,28 +428,7 @@ const TerminalPanel = forwardRef<TerminalPanelHandle, TerminalPanelProps>(
             复制全部
           </button>
         </div>
-        {logPath !== "" && (
-          <div className="remote-terminal__logbar">
-            <span className="remote-terminal__loglabel">会话日志</span>
-            <code className="remote-terminal__logpath" title={logPath}>
-              {logPath}
-            </code>
-            <button
-              type="button"
-              className="button"
-              onClick={() => {
-                void copyText(logPath).then((ok) => {
-                  onNotice(ok ? "已复制日志路径" : "复制失败：剪贴板不可用");
-                });
-              }}
-            >
-              复制路径
-            </button>
-            <button type="button" className="button" onClick={() => onOpenLog(logPath)}>
-              打开
-            </button>
-          </div>
-        )}
+
         <div className="remote-terminal__body">
           <div className="remote-terminal__xterm" ref={hostRef} />
           {session === null && (
@@ -464,15 +436,9 @@ const TerminalPanel = forwardRef<TerminalPanelHandle, TerminalPanelProps>(
               <p className="remote-terminal__hint-title">
                 {connState === "connecting" ? "正在连接…" : "未连接"}
               </p>
-              <p className="remote-terminal__hint-text">
-                {connState === "connecting"
-                  ? "正在建立 SSH 会话，请稍候。"
-                  : "选择左侧会话后点击右上角「连接」，即可在这里输入命令。"}
-              </p>
             </div>
           )}
         </div>
-        <TerminalCommandBar session={session} onInput={onInput} />
         {termNotice !== null && (
           <p className="hint-text remote-terminal__notice">{termNotice}</p>
         )}

@@ -5,7 +5,6 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import { confirm } from "@tauri-apps/plugin-dialog";
 import { mindMapHash, navigate } from "../../lib/router";
 import {
   createMindMap,
@@ -18,6 +17,7 @@ import {
 } from "../../lib/mindmap";
 import type { MindMapMeta, MindObjectKind } from "../../lib/mindmap";
 import { toErrorMessage } from "../../lib/updater";
+import { confirmDelete } from "../../lib/confirm";
 import { useToast } from "../../lib/toast";
 import { TemplateDialog } from "./toolPanels";
 import { BUILTIN_TEMPLATES } from "./templates";
@@ -99,6 +99,12 @@ function MindMapView(): React.JSX.Element {
   }
 
   async function handleDeleteUserTemplate(key: string): Promise<void> {
+    const template = userTemplates.find((item) => item.key === key);
+    const confirmed = await confirmDelete(
+      "删除模板「" + (template?.name ?? key) + "」？该模板会从列表中移除。",
+      "删除模板",
+    );
+    if (!confirmed) return;
     try {
       await deleteMindMapTemplate(key);
       setUserTemplates((prev) => prev.filter((item) => item.key !== key));
@@ -155,14 +161,11 @@ function MindMapView(): React.JSX.Element {
 
   async function remove(row: MindMapMeta): Promise<void> {
     // 删除不可恢复（整张图的内容一并没了），先弹原生对话框确认；
-    // window.confirm 在 Tauri WebView 下不可靠，统一走 dialog 插件。
+    // 确认框统一走应用内弹窗（window.confirm 在 Tauri WebView 下不可靠）。
     const isBoard = row.kind === "whiteboard";
-    const confirmed = await confirm(
-      isBoard
+    const confirmed = await confirmDelete(isBoard
         ? `删除白板「${row.title}」？整块白板的内容会一并删除，不可恢复。`
-        : `删除导图「${row.title}」？整张图的内容会一并删除，不可恢复。`,
-      { title: isBoard ? "删除白板" : "删除导图", kind: "warning" },
-    );
+        : `删除导图「${row.title}」？整张图的内容会一并删除，不可恢复。`, isBoard ? "删除白板" : "删除导图");
     if (!confirmed) return;
     try {
       await deleteMindMap(row.id);

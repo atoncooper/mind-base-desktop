@@ -2,7 +2,7 @@
  * App shell: 左侧细导航栏（NavRail）+ 右侧主显示区。
  *
  * 主区随 hash 路由渲染：home = 对话工作区（全宽 chat 布局）、knowledge =
- * 知识库管理、favorites = 收藏夹、settings 双 tab。纯 in-flow flex 布局。
+ * 知识库管理、文件入库、settings 双 tab。纯 in-flow flex 布局。
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -15,16 +15,11 @@ import ApiSettings from "./components/ApiSettings";
 import AgentStatusView from "./components/AgentStatusView";
 import RemoteHostsSettings from "./components/settings/RemoteHostsSettings";
 import ChatView from "./components/chat/ChatView";
-import KnowledgeView from "./components/KnowledgeView";
 import ImportView from "./components/import-view/ImportView";
 import NotesView from "./components/notes/NotesView";
-import QuizView from "./components/quiz/QuizView";
-import QuizSetView from "./components/quiz/QuizSetView";
-import ResumeView from "./components/resume/ResumeView";
-import SlidesView from "./components/slides/SlidesView";
+import FilesView from "./components/FilesView";
 import MindMapView from "./components/mindmap/MindMapView";
 import MindMapEditorView from "./components/mindmap/MindMapEditorView";
-import FavoritesView from "./components/FavoritesView";
 import SkillsView from "./components/SkillsView";
 import ResearchView from "./components/ResearchView";
 import NavRail from "./components/NavRail";
@@ -54,20 +49,10 @@ const TABS: ReadonlyArray<{ id: SettingsTab; label: string; hash: string }> = [
 /** Per-view subtitle for the non-chat routes（全幅布局，不再分宽窄栏）。 */
 function viewMeta(route: ReturnType<typeof useHashRoute>): { subtitle: string } {
   switch (route.view) {
-    case "favorites":
-      return { subtitle: "收藏夹" };
-    case "knowledge":
-      return { subtitle: "知识库管理" };
     case "import":
       return { subtitle: "文件入库" };
-    case "quiz":
-      return { subtitle: "知识测验" };
-    case "quiz-set":
-      return { subtitle: "历史题集" };
-    case "resume":
-      return { subtitle: "简历生成" };
-    case "slides":
-      return { subtitle: "PPT 制作" };
+    case "files":
+      return { subtitle: "文件库" };
     case "mindmap":
       return { subtitle: "知识导图" };
     case "mindmap-edit":
@@ -215,24 +200,18 @@ function App() {
               <AgentStatusView hidden={route.tab !== "agent"} />
               <RemoteHostsSettings hidden={route.tab !== "remote"} />
             </>
-          ) : route.view === "knowledge" ? (
-            <KnowledgeView />
           ) : route.view === "import" ? (
             <ImportView />
-          ) : route.view === "quiz" ? (
-            <QuizView />
-          ) : route.view === "quiz-set" ? (
-            <QuizSetView setId={route.setId} />
-          ) : route.view === "resume" ? (
-            <ResumeView />
-          ) : route.view === "slides" ? (
-            <SlidesView />
+          ) : route.view === "files" ? (
+            <FilesView />
           ) : route.view === "mindmap" ? (
             <MindMapView />
           ) : route.view === "skills" ? (
             <SkillsView />
           ) : (
-            <FavoritesView />
+            // 兜底：hash 无法识别时回落到对话工作台（parseHash 已把未知哈希
+            // 解析成 home，这里只是保持 JSX 分支完整的防御性默认值）。
+            <ChatView pending={pending} onPendingConsumed={() => setPending(null)} />
           )}
         </div>
       </main>

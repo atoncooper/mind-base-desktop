@@ -61,6 +61,7 @@ function InteractionCard({
   // 本地「已提交」标记：状态回传是异步的，先锁住避免连点重复发送。
   const [submitted, setSubmitted] = useState(false);
   const [values, setValues] = useState<Record<string, string>>({});
+  const [checked, setChecked] = useState<Set<string>>(() => new Set());
 
   const disabled = locked || answered || submitted;
   const fields = payload.fields ?? [];
@@ -74,6 +75,14 @@ function InteractionCard({
     if (disabled || text.trim() === "") return;
     setSubmitted(true);
     onAnswer(text.trim());
+  }
+
+  /** 多选提交：把勾选的 value 用顿号连接成一条用户消息。 */
+  function submitMulti(): void {
+    if (disabled || checked.size === 0) return;
+    const chosen = options.filter((option) => checked.has(option.value)).map((option) => option.value);
+    if (chosen.length === 0) return;
+    answer("选择：" + chosen.join("、"));
   }
 
   function submitForm(): void {
@@ -164,6 +173,43 @@ function InteractionCard({
             {locked && <span className="interaction-card__hint">正在回复中…</span>}
           </div>
         </form>
+      ) : payload.multi === true && options.length > 0 ? (
+        <>
+          <div className="interaction-card__options interaction-card__options--multi">
+            {options.map((option, index) => {
+              const isChecked = checked.has(option.value);
+              return (
+                <label key={`${index}-${option.value}`} className="interaction-card__check">
+                  <input
+                    type="checkbox"
+                    checked={isChecked}
+                    disabled={disabled}
+                    onChange={() =>
+                      setChecked((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(option.value)) next.delete(option.value);
+                        else next.add(option.value);
+                        return next;
+                      })
+                    }
+                  />
+                  <span>{option.label}</span>
+                </label>
+              );
+            })}
+          </div>
+          <div className="interaction-card__actions">
+            <button
+              type="button"
+              className="button button--primary"
+              disabled={disabled || checked.size === 0}
+              onClick={submitMulti}
+            >
+              提交所选（{checked.size}）
+            </button>
+            {locked && <span className="interaction-card__hint">正在回复中…</span>}
+          </div>
+        </>
       ) : (
         <>
           <div className="interaction-card__options">

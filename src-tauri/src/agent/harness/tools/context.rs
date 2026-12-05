@@ -49,6 +49,35 @@ fn fetch_recent_messages(
         .map_err(|err| format!("failed to map history: {err}"))
 }
 
+
+/// 同话题段内的完成消息（摘要只覆盖当前话题，避免把旧话题揉进摘要）。
+fn fetch_epoch_messages(
+    conn: &Connection,
+    session_id: &str,
+    limit: i64,
+    epoch: i64,
+) -> Result<Vec<ContextMessage>, String> {
+    let mut statement = conn
+        .prepare(
+            "SELECT role, content FROM (
+                 SELECT role, content, created_at FROM chat_messages
+                 WHERE chat_session_id = ?1 AND status = 'completed' AND epoch = ?3
+                 ORDER BY created_at DESC LIMIT ?2
+             ) ORDER BY created_at ASC",
+        )
+        .map_err(|err| format!("failed to read history: {err}"))?;
+    let rows = statement
+        .query_map(rusqlite::params![session_id, limit, epoch], |row| {
+            Ok(ContextMessage {
+                role: row.get(0)?,
+                content: row.get(1)?,
+            })
+        })
+        .map_err(|err| format!("failed to query history: {err}"))?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|err| format!("failed to map history: {err}"))
+}
+
 fn role_label(role: &str) -> &'static str {
     match role {
         "user" => "用户",
@@ -57,20 +86,49 @@ fn role_label(role: &str) -> &'static str {
     }
 }
 
+/// 历史对话统一标注「距当前的时间距离」：最新一轮 = age 0，再往前 = 1、2…
+///
+/// 编号按**轮次**而不是消息：同一轮的用户提问与助手回答共享一个 age，
+/// 避免模型把「上一条消息」误当成「上一次对话」。
 fn render_messages(messages: &[ContextMessage]) -> String {
+    // 先算每条消息属于第几轮（用户提问开启新一轮，助手回答跟随前一条用户消息），
+    // 再换算成「距最新一轮的距离」：最新一轮 = 0。
+    let total_rounds = messages
+        .iter()
+        .filter(|message| message.role == "user")
+        .count()
+        .max(1);
+    let mut ages = Vec::with_capacity(messages.len());
+    let mut round = 0usize;
+    for message in messages {
+        let index = if message.role == "user" {
+            let current = round;
+            round += 1;
+            current
+        } else {
+            round.saturating_sub(1)
+        };
+        ages.push(total_rounds.saturating_sub(1) - index.min(total_rounds.saturating_sub(1)));
+    }
     messages
         .iter()
-        .map(|message| {
+        .zip(ages)
+        .map(|(message, age)| {
             let trimmed: String = message
                 .content
                 .chars()
                 .take(MESSAGE_SNIPPET_CHARS)
                 .collect();
-            format!("[{}] {}", role_label(&message.role), trimmed)
+            format!("[age={age} · {}] {}", role_label(&message.role), trimmed)
         })
         .collect::<Vec<_>>()
         .join("\n")
 }
+
+/// 历史块统一说明：编号越大越早，不是会话顺序。
+const AGE_LEGEND: &str = "说明：age=0 表示距当前最近的一轮对话，age=1 是再往前一轮，数字越大越早。\
+编号按「轮次」计（同一轮的用户提问与助手回答共用一个 age），不代表消息排列顺序；\
+引用时请写「第 N 轮之前（age=N）」，不要把它当成本轮内容。";
 
 pub(crate) struct GetRecentContextTool;
 
@@ -85,7 +143,7 @@ impl LocalTool for GetRecentContextTool {
         let conn = ctx.db.conn.lock().map_err(lock_err)?;
         let messages = fetch_recent_messages(&conn, &ctx.session_id, n)?;
         Ok(ToolOutput::text(format!(
-            "【最近对话记录 — 本地】\n{}",
+            "【最近对话记录 — 本地历史，不是本轮内容】\n{AGE_LEGEND}\n{}",
             render_messages(&messages)
         )))
     }
@@ -117,7 +175,7 @@ impl LocalTool for GetFullHistoryTool {
         let conn = ctx.db.conn.lock().map_err(lock_err)?;
         let messages = fetch_recent_messages(&conn, &ctx.session_id, n)?;
         Ok(ToolOutput::text(format!(
-            "【完整历史记录 — 本地】\n{}",
+            "【完整历史记录 — 本地历史，不是本轮内容】\n{AGE_LEGEND}\n{}",
             render_messages(&messages)
         )))
     }
@@ -147,26 +205,30 @@ fn generate_summary(
     ctx: &ToolContext,
     chat_client: &crate::llm::client::ChatClient,
 ) -> Result<String, String> {
-    let (older_text, kept_count, compressed_count) = {
+    let (older_text, kept_count, compressed_count, epoch) = {
         let conn = ctx.db.conn.lock().map_err(lock_err)?;
+        let epoch = crate::repositories::chat::sessions::context_epoch_conn(&conn, &ctx.session_id)?;
+        // 摘要只覆盖当前话题段：跨话题的摘要会把旧话题揉进新话题（混淆来源）。
         let total: i64 = conn
             .query_row(
-                "SELECT COUNT(*) FROM chat_messages
-                 WHERE chat_session_id = ?1 AND status = 'completed'",
-                rusqlite::params![&ctx.session_id],
+                "SELECT COUNT(*) FROM chat_messages WHERE chat_session_id = ?1 AND status = 'completed' AND epoch = ?2",
+                rusqlite::params![&ctx.session_id, epoch],
                 |row| row.get(0),
             )
             .optional()
             .map_err(|err| format!("failed to count messages: {err}"))?
             .unwrap_or_default();
         if total <= SUMMARY_TRIGGER_COUNT {
-            return Err("当前会话消息不多，无需压缩摘要".to_string());
+            return Err("当前话题消息不多，无需压缩摘要".to_string());
         }
-        let messages = fetch_recent_messages(&conn, &ctx.session_id, total.min(200))?;
+        let messages = fetch_epoch_messages(&conn, &ctx.session_id, total.min(200), epoch)?;
+        if messages.len() <= 6 {
+            return Err("当前话题消息不多，无需压缩摘要".to_string());
+        }
         let split_at = messages.len() - 6;
         let older = &messages[..split_at];
         let text = render_messages(older);
-        (text, total - older.len() as i64, older.len() as i64)
+        (text, total - older.len() as i64, older.len() as i64, epoch)
     };
 
     let messages = [
@@ -182,19 +244,21 @@ fn generate_summary(
 
     let conn = ctx.db.conn.lock().map_err(lock_err)?;
     conn.execute(
-        "INSERT INTO session_summaries(session_id, summary, kept_count, compressed_count, updated_at)
-         VALUES(?1, ?2, ?3, ?4, ?5)
+        "INSERT INTO session_summaries(session_id, summary, kept_count, compressed_count, updated_at, epoch)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6)
          ON CONFLICT(session_id) DO UPDATE SET
              summary = excluded.summary,
              kept_count = excluded.kept_count,
              compressed_count = excluded.compressed_count,
-             updated_at = excluded.updated_at",
+             updated_at = excluded.updated_at,
+             epoch = excluded.epoch",
         rusqlite::params![
             &ctx.session_id,
             summary,
             kept_count,
             compressed_count,
-            now_secs_helper()
+            now_secs_helper(),
+            epoch
         ],
     )
     .map_err(|err| format!("failed to store summary: {err}"))?;
@@ -250,7 +314,7 @@ impl LocalTool for GetCompressedSummaryTool {
                 };
                 let summary = generate_summary(ctx, chat_client)?;
                 Ok(ToolOutput::text(format!(
-                    "【历史记忆 — 压缩摘要（已按最新消息重算）】\n{summary}"
+                    "【历史记忆 — 压缩摘要（覆盖更早的轮次，不是本轮内容）】\n说明：摘要覆盖的是 recent 窗口之前的旧对话（age 较大的轮次），只作背景；引用时说明来自「历史摘要」。\n{summary}"
                 )))
             }
         }
@@ -264,3 +328,95 @@ static SPEC_COMPRESSED_SUMMARY: std::sync::LazyLock<ToolSpec> = std::sync::LazyL
         json!({ "type": "object", "properties": {} }),
     )
 });
+
+#[cfg(test)]
+mod age_tests {
+    use super::*;
+
+    #[test]
+    fn render_messages_numbers_rounds_newest_first() {
+        let messages = vec![
+            ContextMessage { role: "user".into(), content: "q1".into() },
+            ContextMessage { role: "assistant".into(), content: "a1".into() },
+            ContextMessage { role: "user".into(), content: "q2".into() },
+            ContextMessage { role: "assistant".into(), content: "a2".into() },
+        ];
+        let text = render_messages(&messages);
+        assert!(text.contains("[age=1 · 用户] q1"), "oldest round gets age=1: {text}");
+        assert!(text.contains("[age=1 · 助手] a1"), "assistant shares the round age");
+        assert!(text.contains("[age=0 · 用户] q2"), "latest round gets age=0");
+        assert!(text.contains("[age=0 · 助手] a2"));
+    }
+}
+
+/// 自动刷新「更早对话摘要」：消息数超过触发阈值、且摘要落后于窗口时，
+/// 用对话模型把窗口之前的旧消息压缩成 ≤300 字摘要并落库。
+///
+/// 每轮成功结束后由后台调度器调用（不阻塞本轮）；失败只记录不影响对话。
+pub(crate) fn refresh_summary_if_needed(
+    db: &crate::infra::db::Db,
+    session_id: &str,
+) -> Result<(), String> {
+    let (older_text, compressed_count, epoch) = {
+        let conn = db.conn.lock().map_err(lock_err)?;
+        let epoch = crate::repositories::chat::sessions::context_epoch_conn(&conn, session_id)?;
+        let total: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM chat_messages WHERE chat_session_id = ?1 AND status = 'completed' AND epoch = ?2",
+                rusqlite::params![session_id, epoch],
+                |row| row.get(0),
+            )
+            .map_err(|err| format!("failed to count messages: {err}"))?;
+        if total <= SUMMARY_TRIGGER_COUNT {
+            return Ok(());
+        }
+        if let Ok(Some((_, compressed, summary_epoch))) =
+            crate::repositories::chat::summaries::latest_summary_epoch_conn(&conn, session_id)
+        {
+            if summary_epoch == epoch && compressed >= total - 6 {
+                return Ok(());
+            }
+        }
+        let messages = fetch_epoch_messages(&conn, session_id, total.min(200), epoch)?;
+        let split_at = messages.len().saturating_sub(6);
+        let older = &messages[..split_at];
+        (render_messages(older), older.len() as i64, epoch)
+    };
+    if older_text.trim().is_empty() {
+        return Ok(());
+    }
+    let client = {
+        let conn = db.conn.lock().map_err(lock_err)?;
+        crate::llm::client::chat_client_from_conn(&conn)?
+            .ok_or_else(|| "未配置对话模型，跳过摘要".to_string())?
+    };
+    let summary = client.complete_turn(
+        std::time::Duration::from_secs(30),
+        &[
+            crate::llm::client::ChatMessage::new(
+                "system",
+                "你是对话摘要器。把提供的对话压缩为不超过300字的要点摘要，\
+                 保留关键事实、结论与未尽事项。只输出摘要本身。",
+            ),
+            crate::llm::client::ChatMessage::new("user", older_text),
+        ],
+    )?;
+    if summary.trim().is_empty() {
+        return Ok(());
+    }
+    let conn = db.conn.lock().map_err(lock_err)?;
+    conn.execute(
+        "INSERT INTO session_summaries(session_id, summary, kept_count, compressed_count, updated_at, message_count, epoch)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT(session_id) DO UPDATE SET
+             summary = excluded.summary,
+             kept_count = excluded.kept_count,
+             compressed_count = excluded.compressed_count,
+             updated_at = excluded.updated_at,
+             message_count = excluded.message_count,
+             epoch = excluded.epoch",
+        rusqlite::params![session_id, summary, 6_i64, compressed_count, now_secs_helper(), compressed_count + 6, epoch],
+    )
+    .map_err(|err| format!("failed to persist summary: {err}"))?;
+    Ok(())
+}

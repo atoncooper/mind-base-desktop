@@ -28,6 +28,7 @@ import { toItem, itemValue } from "../lib/ui-state";
 import type { ItemState, Feedback } from "../lib/ui-state";
 import { setConfig as persistConfig } from "../lib/config";
 import { getThemePreference, setThemePreference } from "../lib/theme";
+import { getUiScale, setUiScale, UI_SCALE_OPTIONS } from "../lib/ui-scale";
 import type { ThemePreference } from "../lib/theme";
 
 /** Display labels for known theme values; unknown values fall back to the raw string. */
@@ -185,6 +186,9 @@ function SystemSettings({ hidden, updateState }: SystemSettingsProps) {
       cancelled = true;
     };
   }, []);
+
+  /** 界面/字体缩放（localStorage 持久化，WebView zoom 立即生效）。 */
+  const [uiScale, setUiScaleState] = useState<number>(() => getUiScale());
 
   /** 切换主题：立即生效 + 持久化到 AppConfig（镜像由 theme.ts 同步）。 */
   async function changeTheme(pref: ThemePreference): Promise<void> {
@@ -376,7 +380,7 @@ function SystemSettings({ hidden, updateState }: SystemSettingsProps) {
         </h2>
         <div className="cfg-row">
           <span className="cfg-label">主题</span>
-          <div className="quiz-type-row">
+          <div className="settings-row">
             {(Object.entries(THEME_LABELS) as [ThemePreference, string][]).map(([pref, label]) => (
               <label key={pref} className="checkbox-row">
                 <input
@@ -392,6 +396,28 @@ function SystemSettings({ hidden, updateState }: SystemSettingsProps) {
         </div>
         <p className="hint-text">
           「跟随系统」随操作系统的深浅色实时切换；选择立即生效并持久保存。
+        </p>
+        <div className="cfg-row">
+          <span className="cfg-label">字体与界面大小</span>
+          <div className="settings-row">
+            {UI_SCALE_OPTIONS.map((option) => (
+              <label key={option.value} className="checkbox-row">
+                <input
+                  type="radio"
+                  name="ui-scale"
+                  checked={uiScale === option.value}
+                  onChange={() => {
+                    setUiScaleState(option.value);
+                    setUiScale(option.value);
+                  }}
+                />
+                {option.label}
+              </label>
+            ))}
+          </div>
+        </div>
+        <p className="hint-text">
+          按比例缩放整个界面与文字，立即生效并持久保存；「标准」为默认大小。
         </p>
       </section>
 
@@ -523,7 +549,7 @@ function SystemSettings({ hidden, updateState }: SystemSettingsProps) {
             )}
             <p className="hint-text">
               留空时所有外部请求直连；两个地址支持只填一个，未填的协议沿用另一个地址。填写后，外部请求（模型调用、更新检查、模型下载、网页抓取等）优先经代理、失败自动回退直连；
-              B 站与 hf-mirror、ModelScope 等国内镜像始终直连。不会读取系统环境变量。
+              hf-mirror、ModelScope 等国内镜像始终直连。不会读取系统环境变量。
             </p>
           </>
         )}

@@ -2,8 +2,6 @@
  * 科研视图共用的纯工具函数（样式见 ./research.css，组件直接复用 App.css 的现有控件）。
  */
 
-import type { KeyboardEvent } from "react";
-
 /** 归一化任意 reject 值为可读中文（Rust 侧本身就是中文 String）。 */
 export function errorText(err: unknown): string {
   if (typeof err === "string") return err;
@@ -101,13 +99,3 @@ export function autoGrowTextarea(element: HTMLTextAreaElement): void {
   element.style.height = element.scrollHeight + "px";
 }
 
-/**
- * 文本域的 Enter 发送语义：Enter 发送，Shift+Enter 换行。
- * （脚本编辑器不要用这个。）
- */
-export function submitOnEnter(event: KeyboardEvent<HTMLTextAreaElement>, submit: () => void): void {
-  if (event.key === "Enter" && !event.shiftKey) {
-    event.preventDefault();
-    submit();
-  }
-}

@@ -7,27 +7,31 @@
 | 维度 | 说明 |
 |------|------|
 | 技术栈 | Tauri 2（Rust shell）+ React 19 + TypeScript + Vite 8 |
-| 版本 | 0.2.0（`src-tauri/tauri.conf.json` / `src-tauri/Cargo.toml` / `package.json`；三处已对齐） |
+| 版本 | 0.3.0（`src-tauri/tauri.conf.json` / `src-tauri/Cargo.toml` / `package.json`；三处已对齐） |
 | 数据 | 本机 SQLite（Tauri IPC → Rust 层读写），无网络后端依赖 |
-| 外部调用 | 仅 LLM Provider（DashScope/DeepSeek/OpenRouter）、B 站（WBI 签名收藏夹/AI 大纲）、Context7 文档搜索、GitHub 更新检查 |
+| 外部调用 | 仅 LLM Provider、联网搜索/抓取（DeepSeek Search/Fetch，回退 SearxNG → Bing → Baidu）、Context7 文档搜索、GitHub 更新检查 |
 | 打包 | Windows NSIS（currentUser，中/英）/ MSI；macOS dmg（Apple Silicon，Beta）；Linux 源码构建（未发布安装包） |
 
 ## 功能
 
-- **Chat 工作台**：Agent harness（6 个 agent 含 delegate 机制）、实时 agent 状态栏、后台长任务（注入消息/停止/预算）、plan 工具（分步检查点 + 剩余计划修订）
-- **知识库**：B 站收藏导入 → ASR → 切块 → DashScope embedding → SQLite 余弦暴力检索；混合检索（BM25 + 向量 RRF）+ 可选 DashScope gte-rerank 精排（有 DashScope key 即生效，`MIND_BASE_RERANK=off` 关闭；失败自动回退融合顺序）；文件入库（云 + 本地 RapidOCR）
-- **知识导图 + 自由白板**（0.1.8）：simple-mind-map + Excalidraw，本地存储
-- **学术研究 agent**（0.1.9）：写/审/改/理解论文四种模式；提示词文件体系（6 个 agent 的 prompt 全部落为数据目录可编辑 Markdown，21 个文件，删了自动恢复，改完下一条消息生效）；记忆架构（会话黑板共享池 + 全量归档检索 + 每 agent 私有长期记忆 + 防串扰）
-- **其他**：Quiz 生成与历史题集、本地 Markdown 笔记（自动保存/修订/视频锚点）、简历/幻灯片生成 agent、技能管理器、全局出口代理（双地址 scheme 路由）、内嵌 Python 本地 whisper ASR、FFmpeg/ffprobe sidecar、实验性视觉读图（默认关）
-- **Agent 能力（2026-10 补齐）**：
-  - `ask_user` 结构化交互：clarify 选项 / confirm 确认 / form 表单，调用即结束本轮，用户作答作为下一条消息（与 Web 端同语义）；
-  - 产物卡片：本轮写入 `exports/` 的文件（简历、幻灯片等）通过 `artifact` 事件推到消息内，可一键打开；
-  - 后台任务：聊天顶栏「后台任务」把任务派给 6 个 agent（chat/memory/note/code/search/academic），Agent 状态页查看/注入/停止；
-  - 联网搜索 `web_search`：SearxNG（设 `MIND_BASE_SEARXNG_URL` 优先走自建实例）→ Bing → Baidu 引擎链，先搜索再用 `web_crawl` 抓正文；
-  - 主动图片输入：输入框支持粘贴/拖拽/选择图片（≤4 张、单张 ≤5MB、总计 ≤15MB），仅在视觉模型下启用；图片只随本轮请求发送，不落库（刷新后不重放）；
-  - token 计量：每轮汇总全部 ReAct 轮次（含成功委托的子代理）的 input/output/total tokens，随消息落库（`chat_messages.usage`，旧库启动自愈补列）并在消息底部展示；流式请求默认带 `stream_options.include_usage`，可用 `MIND_BASE_STREAM_USAGE=off` 关闭；
-  - 工具执行硬超时：每个工具独立线程执行，runtime 按 `MIND_BASE_TOOL_TIMEOUT_SECS`（默认 180s）等待；卡死工具降级为「工具执行超时」文本、本轮继续，其余工具结果不受影响（超时线程 detach，持有 owned Arc 数据）；
-  - 文件工具沙箱：`read_file`/`write_file`/`list_dir` 相对路径固定在本 agent 目录 `agent-files/<agent>/`，绝对路径仅限应用数据目录内。
+- **Chat 工作台**：单主 Agent（core）+ 运行时动态派生子代理（`spawn_agent` / `spawn_team`，最多 4 并发、depth ≤3）、DAG `plan`、`ask_user` 交互卡片、实时步骤/团队状态；提示词默认**直接执行**（可逆修改先备份后动手、不请求许可），执行类答复保持精简
+- **团队与后台任务**：后台子代理（`spawn_agent(background=true)`）在「团队」面板观察/注入/停止；`run_background` 进程按会话隔离，面板展示运行中 + 历史（SQLite `background_tasks`），可查看日志尾部 / 释放
+- **知识库**：本地/云文档导入 → 文本抽取（图片走 OCR）→ 切块 → embedding → SQLite 存储；混合检索（BM25 + 向量 RRF）+ 可选 DashScope gte-rerank 精排（失败自动回退融合顺序）；网页抓取入库；ASR 双模式（云端 / 本地 faster-whisper）
+- **文件库与预览**：所有产物落 `exports/`，统一文件库按类型归档；应用内预览 docx / pptx / pdf / xlsx / markdown / 图片，聊天产物卡片与文件库共用一套数据
+- **笔记与画布**：Markdown 笔记（自动保存、乐观并发、修订快照/回滚、编辑/分屏/阅读三视图）；simple-mind-map 导图 + Excalidraw 白板
+- **科研工作台**：六阶段推进、计划与事件流；文献库（检索/导入/BibTeX 导出/引用核验）、稿件、数据集与实验记录；AI 选刊 / 研究计划 / 引用检查；写作台（大纲/AI 续写/润色/导出）、论文导入（PDF/DOCX/MD/TXT/TeX/HTML，自动拆章、Word 公式转 LaTeX、参考文献解析）
+- **简历 / 幻灯片**：Agent 工具生成 Markdown 简历 / pptx 幻灯片，产物进统一文件库
+- **自动化长任务**：AI 启动训练/构建/批处理并立即返回，日志按任务/日期落盘；调度器定期产出有界上下文，支持查看、重试、终止，应用重启自动标记中断任务（见 [automation.md](automation.md)）
+- **SSH 远程**：主机管理、xterm 交互终端、会话日志，凭据走系统钥匙串；后端保留 SFTP / 端口转发命令，前端面板已随旧版远程设置页清理
+- **Agent 能力**：
+  - `ask_user` 结构化交互（clarify / confirm / form，调用即结束本轮，作答作为下一条消息）；`plan` DAG；后台子代理的 checkpoint 检查点；
+  - 产物卡片：本轮写入 `exports/` 的文件通过 `artifact` 事件推到消息内，可一键打开；
+  - 联网搜索 `web_search`：DeepSeek Search 优先，回退 SearxNG（`MIND_BASE_SEARXNG_URL` 优先自建实例）→ Bing → Baidu；`web_crawl` 优先 DeepSeek Fetch，再回退直接抓 HTML；搜索/抓取内容一律视为外部数据；
+  - 主动图片输入：粘贴/拖拽/选择图片（≤4 张、单张 ≤5MB、总计 ≤15MB），仅视觉模型启用，不落库；
+  - token 计量：每轮汇总全部 ReAct 轮次（含子代理）usage，落 `chat_messages.usage` 并在消息底部展示；流式默认带 `stream_options.include_usage`，`MIND_BASE_STREAM_USAGE=off` 关闭；
+  - 工具执行硬超时：每个工具独立线程执行，`MIND_BASE_TOOL_TIMEOUT_SECS`（默认 180s）；卡死工具降级为「工具执行超时」文本、本轮继续；
+  - 文件工具沙箱：绑定工作区时会话内相对路径落项目、绝对路径限项目/数据目录；未绑定时落 `agent-files/<agent>/`（数据目录内）；
+  - 本机执行：`run_command`（默认关闭，pwsh / cmd / bash）与 `run_sandboxed`（Windows AppContainer / Linux bubblewrap / macOS seatbelt，可断网）；结构化 `git` / `gh` 工具。
 
 ## 运行与打包
 
@@ -48,18 +52,25 @@ npm run tauri build         # 打包（Windows NSIS/MSI、macOS dmg 等）
 
 ```text
 mind-base-desktop/                  # 独立仓库根 = 应用根
-├── README.md / RELEASE_NOTES_*.md
+├── README.md
 ├── LICENSE                         # MIT
 ├── package.json / package-lock.json / vite.config.ts / tsconfig*.json
 ├── index.html
-├── docs/                           # overview / cross-platform / rust-architecture / automation
+├── docs/                           # overview / cross-platform / rust-architecture / automation / agent-orchestration
 ├── public/                         # 静态资源
 ├── scripts/                        # fetch-ffmpeg.ps1 / fetch-ffmpeg.mjs（sidecar 准备）
-├── src/                            # React 19 前端（components/ + lib/ IPC 封装）
+├── src/                            # React 19 前端（components/ + lib/ IPC 封装 + types/）
 └── src-tauri/                      # Rust shell
     ├── tauri.conf.json / Cargo.toml / Cargo.lock / build.rs
-    ├── src/                        # 业务模块（app/agent/knowledge/media/llm/workspace/infra/…）
-    ├── prompts/                    # 各 agent 提示词（可编辑数据）
+    ├── src/
+    │   ├── app/                    # Builder / setup / tray / IPC 命令注册
+    │   ├── agent/                  # core（会话/流式/相关性）、harness（ReAct/工具/子代理/后台任务）、skills、profile
+    │   ├── workspace/              # notes / mindmap / research / literature / dataset / manuscript / resume / slides / library
+    │   ├── repositories/           # 数据访问层（SQL 只写这里）：chat / background_tasks / checkpoint / research / …
+    │   ├── knowledge/ media/ llm/  # 知识链路 / 媒体运行时 / 模型访问
+    │   ├── automation/ toolkit/ sandbox/
+    │   └── infra/                  # db / config / logging / python_runtime / ssh / updater
+    ├── prompts/                    # core/base.md + 可加载提示词、worker/base.md（可编辑数据）
     ├── resources/ / capabilities/ / tests/
     └── binaries/                   # ffmpeg/ffprobe sidecar（gitignored）
 ```

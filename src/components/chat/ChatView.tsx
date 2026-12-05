@@ -14,23 +14,22 @@ import type {
 } from "react";
 import {
   chatAsk,
-  chatTitlePrefix,
   createSession,
-  CHAT_MODE_JUMP_KEY,
-  CHAT_MODE_STORAGE_KEY,
   deleteSession,
+  listFileEdits,
+  workspaceGitChanges,
+  type ChatFileEdit,
   getHistory,
   getLiveChatState,
   listSessions,
-  MODE_SUFFIX,
-  normalizeChatMode,
   renameSession,
+  setSessionWorkspace,
   stopChat,
+  newTopic,
 } from "../../lib/chat";
 import type {
   ChatEvent,
   ChatMessageRow,
-  ChatMode,
   ChatSessionRow,
   LiveChatState,
 } from "../../lib/chat";
@@ -46,9 +45,21 @@ import {
   validateImageFile,
   type ChatImageAttachment,
 } from "../../lib/chat-images";
+import { open as pickFolder } from "@tauri-apps/plugin-dialog";
+import {
+  listWorkspaces,
+  openWorkspace,
+  removeWorkspace,
+  type WorkspaceRow,
+} from "../../lib/workspaces";
 import type { PendingJump } from "../../lib/router";
 import { RESEARCH_HASH, navigate } from "../../lib/router";
-import { STAGE_LABELS, getResearchProject, type ResearchProject } from "../../lib/research";
+import {
+  STAGE_LABELS,
+  getResearchProject,
+  listResearchProjects,
+  type ResearchProject,
+} from "../../lib/research";
 import {
   getActiveResearchProjectId,
   notifyResearchDataChanged,
@@ -57,18 +68,26 @@ import {
   takePendingResearchPrompt,
   takeResearchNewChatFlag,
 } from "../../lib/research-context";
-import { listProviderCatalog, listProviders, type ProviderStatus } from "../../lib/api-keys";
+import ModelPicker from "./ModelPicker";
 import { listSkills, type SkillMeta } from "../../lib/skills";
 import { listAgentTasks } from "../../lib/harness";
 import { toErrorMessage } from "../../lib/updater";
+import type { StepView } from "../../lib/chat";
+import { toolLabel } from "../../lib/tool-labels";
+import { useToast } from "../../lib/toast";
 import SessionSidebar from "./SessionSidebar";
 import MessageList, { parseClarify, sanitizeAssistantContent } from "./MessageList";
+import ChatHistoryRail from "./ChatHistoryRail";
+import BackgroundTasks from "./BackgroundTasks";
+import WorkspaceTreeDrawer from "./WorkspaceTreeDrawer";
+import FilePreviewDrawer from "./FilePreviewDrawer";
+import EditedFilesCard from "./EditedFilesCard";
+import FileDiffDrawer from "./FileDiffDrawer";
 import ChatUsageBar from "./ChatUsageBar";
 import AgentActivityPanel from "./AgentActivityPanel";
 import SummaryModal from "./SummaryModal";
 import SkillMenu from "./SkillMenu";
 import ImageAttachmentStrip from "./ImageAttachmentStrip";
-import SpawnTaskModal from "./SpawnTaskModal";
 import type { UiMessage } from "./MessageList";
 
 import "./chat-google.css";
@@ -77,40 +96,45 @@ import "./chat-google.css";
 const RAIL_COLLAPSED_KEY = "mb.chat.rail-collapsed";
 /** 记住最后打开的会话：切视图再回来仍落在同一个会话（便于恢复进行中的回合）。 */
 const ACTIVE_SESSION_KEY = "mb.chat.active-session";
+/** 记住选择的「提供方 + 模型」。 */
+const MODEL_SELECTION_KEY = "mb.chat.model-selection";
 
-/** 顶栏模式切换（Gemini 式分段控件）：chat=普通对话、resume=简历、slides=PPT。 */
-const CHAT_MODE_TABS: ReadonlyArray<{ id: ChatMode; label: string }> = [
-  { id: "chat", label: "对话" },
-  { id: "resume", label: "简历" },
-  { id: "slides", label: "PPT" },
-];
+/** 思考强度（1..4）持久化键。 */
+const INTENSITY_KEY = "mb.chat.intensity";
 
-/** 对话类提供方 → 显示名（目录加载失败时的兜底；正常由 provider_catalog 驱动）。 */
-const CHAT_PROVIDER_LABELS: Record<string, string> = {
-  dashscope: "DashScope",
-  deepseek: "DeepSeek",
-  openrouter: "OpenRouter",
-};
+/** 读取上次的强度（连续值 1.0–4.0）；损坏/越界回落到 2.0。 */
+function loadIntensity(): number {
+  const raw = window.localStorage.getItem(INTENSITY_KEY);
+  const parsed = raw === null ? NaN : Number(raw);
+  if (!Number.isFinite(parsed)) return 2;
+  return Math.round(Math.min(4, Math.max(1, parsed)) * 100) / 100;
+}
+
 
 /** Harness tool names → 中文步骤标签. */
-const STEP_LABELS: Record<string, string> = {
-  vector_search: "检索",
-  list_documents: "查阅知识库",
-  search_chat_history: "搜索历史对话",
-  get_recent_context: "读取最近对话",
-  get_full_history: "读取完整历史",
-  get_compressed_summary: "读取会话摘要",
-  save_note: "保存笔记",
-  list_notes: "查阅笔记列表",
-  get_note: "读取笔记",
-  update_note: "更新笔记",
-  delegate_to_agent: "委托子代理",
-};
+// 工具名 → 中文标签（与工具卡片共用一份映射）。
 
-/** One Step event → a human progress line (query omitted when empty). */
-function describeStep(action: string, query: string): string {
-  const label = STEP_LABELS[action] ?? action;
+/** 纯文本进度（用于顶栏/子代理状态行）。 */
+function stepText(action: string, query: string): string {
+  const label = toolLabel(action);
   return query === "" ? label : `${label}：${query}`;
+}
+
+/** One Step event → 结构化步骤（详情可展开看输入/输出/耗时）。 */
+function toStepView(
+  action: string,
+  query: string,
+  details: { input?: string; output?: string; durationMs?: number; step?: number; agent?: string } = {},
+): StepView {
+  return {
+    step: details.step ?? 0,
+    action,
+    query,
+    input: details.input ?? "",
+    output: details.output ?? "",
+    durationMs: details.durationMs ?? 0,
+    agent: details.agent,
+  };
 }
 
 interface ChatViewProps {
@@ -145,36 +169,6 @@ function PlusIcon(): React.JSX.Element {
   );
 }
 
-/** Gemini 式四角星：模型选择药丸的前缀图标。 */
-function SparkleIcon(): React.JSX.Element {
-  return (
-    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <path d="M12 3.5c.5 3.4 2.6 5.5 6 6-3.4.5-5.5 2.6-6 6-.5-3.4-2.6-5.5-6-6 3.4-.5 5.5-2.6 6-6z" />
-      <path d="M19 15.5c.25 1.7 1.3 2.75 3 3-1.7.25-2.75 1.3-3 3-.25-1.7-1.3-2.75-3-3 1.7-.25 2.75-1.3 3-3z" />
-    </svg>
-  );
-}
-
-/** 下拉 chevron（模型药丸 / 菜单）。 */
-function ChevronDownIcon(): React.JSX.Element {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-      <path d="m6 9 6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-/** Queue glyph for the background-task entry (top bar). */
-function TaskIcon(): React.JSX.Element {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
-      <rect x="4" y="4" width="7" height="7" rx="1.6" />
-      <rect x="13" y="4" width="7" height="7" rx="1.6" />
-      <rect x="4" y="13" width="7" height="7" rx="1.6" />
-      <path d="M13.6 16.5h6.4M16.8 13.3v6.4" strokeLinecap="round" />
-    </svg>
-  );
-}
 
 /** Stop-square glyph for the interrupt button (shown while generating). */
 function StopIcon(): React.JSX.Element {
@@ -215,10 +209,10 @@ function applyLiveSnapshot(
 ): void {
   setters.setMessages((prev) => {
     const next = [...prev];
-    const steps = [
-      ...state.steps.map((step) => describeStep(step.action, step.query)),
-      ...state.subSteps.map(
-        (step) => `子agent步骤（${step.agent}）· ${describeStep(step.action, step.query)}`,
+    const steps: StepView[] = [
+      ...state.steps.map((step) => toStepView(step.action, step.query, step)),
+      ...state.subSteps.map((step) =>
+        toStepView(step.action, step.query, { step: step.step, agent: step.agent }),
       ),
     ];
     const last = next[next.length - 1];
@@ -245,43 +239,77 @@ function applyLiveSnapshot(
   });
 }
 
-function ChatView({ pending, onPendingConsumed }: ChatViewProps): React.JSX.Element {
-  // 对话工作模式（右上角分段选择器切换）：chat=普通对话、resume=简历制作、
-  // slides=PPT 制作。模式决定会话列表的过滤（按标题后缀）与新会话的命名；
-  // 持久化在 localStorage，重启恢复。
-  const [mode, setMode] = useState<ChatMode>(() =>
-    normalizeChatMode(window.localStorage.getItem(CHAT_MODE_STORAGE_KEY)),
+/** 项目目录取最后一段作为展示名。 */
+function workspaceName(path: string): string {
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  return parts.length === 0 ? path : parts[parts.length - 1];
+}
+
+/** 小文件夹图标（顶栏项目 chip 用）。 */
+function FolderGlyph(): React.JSX.Element {
+  return (
+    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
+      <path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h3.2l2 2.2h7.8A2.5 2.5 0 0 1 21 9.7v7.8A2.5 2.5 0 0 1 18.5 20h-13A2.5 2.5 0 0 1 3 17.5z" />
+    </svg>
   );
+}
+
+/** 团队图标：两个人形（顶栏入口）。 */
+function TeamGlyph(): React.JSX.Element {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="6" cy="5" r="2.2" />
+      <path d="M2.2 13c0-2.1 1.7-3.4 3.8-3.4S9.8 10.9 9.8 13" />
+      <circle cx="11.6" cy="5.6" r="1.7" />
+      <path d="M10 9.9c1.9-.2 3.6 1 3.6 3.1" />
+    </svg>
+  );
+}
+
+function ChatView({ pending, onPendingConsumed }: ChatViewProps): React.JSX.Element {
+  const toast = useToast();
   const [sessions, setSessions] = useState<ChatSessionRow[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const mainRef = useRef<HTMLDivElement>(null);
   const [messages, setMessages] = useState<UiMessage[]>([]);
   // 对话进行中实时展示「现在是谁在干活」：step/subStep 事件驱动，收尾清空。
   const [liveAgent, setLiveAgent] = useState<{ name: string; action: string; step: number } | null>(
     null,
   );
-  // 任务计划面板状态：plan 事件驱动（创建/更新/修订），收尾清空。
-  const [planView, setPlanView] = useState<{
-    version: number;
-    steps: { desc: string; status: string; note: string }[];
-  } | null>(null);
   const [input, setInput] = useState("");
   /** 控制台当前绑定的科研项目（提示条 + 本轮 system 上下文）。 */
   const [researchProject, setResearchProject] = useState<ResearchProject | null>(null);
+  // 新建菜单里的科研项目清单（懒加载，失败静默）。
+  const [researchOptions, setResearchOptions] = useState<Array<{ id: string; title: string }>>([]);
   const [busy, setBusy] = useState(false);
   // True between pressing 停止 and the turn actually finishing.
   const [stopping, setStopping] = useState(false);
   // Crosses into applyEvent so the done frame can mark the manual interrupt.
   const interruptRequestedRef = useRef(false);
   const [loadError, setLoadError] = useState("");
+  // 新建对话弹窗 + 尚未落库的草稿绑定目录（首条消息创建会话时带上）。
+  const [draftWorkspace, setDraftWorkspace] = useState<string | null>(null);
+  // 新建草稿时绑定的科研项目（创建会话时写入 chat_sessions）。
+  const [draftResearch, setDraftResearch] = useState<string | null>(null);
+  // 本会话修改过的文件（工作区 / 科研项目对话展示）。
+  const [fileEdits, setFileEdits] = useState<ChatFileEdit[]>([]);
+  // 右侧代码查看器当前打开的文件。
+  const [diffFile, setDiffFile] = useState<string | null>(null);
+  // 打开过的项目文件夹（Codex 式工作区列表）。
+  const [workspaces, setWorkspaces] = useState<WorkspaceRow[]>([]);
+  // 顶栏工作区菜单（常驻入口：窄窗侧栏被收起时也能换工作区）。
+  const [wsMenuOpen, setWsMenuOpen] = useState(false);
   const [collapsed, setCollapsed] = useState<boolean>(
     () => window.localStorage.getItem(RAIL_COLLAPSED_KEY) === "1",
   );
   // 打开中的会话总结弹窗（null = 关闭）。
   const [summaryTarget, setSummaryTarget] = useState<{ id: string; title: string } | null>(null);
-  // 后台任务弹窗（agent + 任务描述 → agent_task_spawn）。
-  const [spawnOpen, setSpawnOpen] = useState(false);
   // Agent 活动面板（当前对话子代理 + 收藏夹 + 后台任务）。
   const [agentPanelOpen, setAgentPanelOpen] = useState(false);
+  // 工作区目录树抽屉（右侧滑出）。
+  const [treeOpen, setTreeOpen] = useState(false);
+  // 文件预览（左侧抽屉）；与右侧目录树可同时打开。
+  const [previewPath, setPreviewPath] = useState<string | null>(null);
   // 对话内正在运行的子代理（agent 名 → 最近动作）；主助手不显示身份。
   const [agentRuns, setAgentRuns] = useState<Record<string, { action: string; step: number }>>({});
   // 本挂载实例正在流式的会话（用于判断是否需要从后端恢复现场）。
@@ -290,14 +318,28 @@ function ChatView({ pending, onPendingConsumed }: ChatViewProps): React.JSX.Elem
   const [bgActive, setBgActive] = useState(0);
   // 对话提供方选择：null = 跟随 API 设置的默认；已配置密钥的对话类提供方才可选。
   const [chatProvider, setChatProvider] = useState<string | null>(null);
-  const [providerMenuOpen, setProviderMenuOpen] = useState(false);
-  const [providerOptions, setProviderOptions] = useState<ProviderStatus[]>([]);
-  // 目录驱动的对话提供方显示名（含编程套餐）；加载失败时回退静态表。
-  const [providerLabels, setProviderLabels] =
-    useState<Record<string, string>>(CHAT_PROVIDER_LABELS);
+  // 本轮使用的具体模型（null = 跟随该提供方在「模型配置」里的模型）。
+  const [chatModel, setChatModel] = useState<string | null>(null);
+  // 思考强度（1=轻 … 4=极致）：影响本轮步数预算与提示词。
+  const [intensity, setIntensity] = useState<number>(() => loadIntensity());
+
   // 技能：全量清单（菜单数据源）、"/" 菜单状态（query=过滤词 + 高亮下标）、
   // 已附加技能（发送时强制注入本轮，发送后清空）。
   const [allSkills, setAllSkills] = useState<SkillMeta[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    void listResearchProjects().then(
+      (projects) => {
+        if (!cancelled) {
+          setResearchOptions(projects.map((project) => ({ id: project.id, title: project.title })));
+        }
+      },
+      () => undefined,
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [skillMenu, setSkillMenu] = useState<{ query: string; index: number } | null>(null);
   const [attachedSkill, setAttachedSkill] = useState<SkillMeta | null>(null);
   // 本轮待发送的图片附件（选择 / 粘贴 / 拖拽统一走 addImageFiles）：发送成功
@@ -318,49 +360,42 @@ function ChatView({ pending, onPendingConsumed }: ChatViewProps): React.JSX.Elem
   // dragenter/dragleave 在嵌套子元素间会成对抖动，用计数抵消后再收高亮。
   const imageDragDepth = useRef(0);
 
+  // 恢复上次选择的「提供方 + 模型」（localStorage；跨会话保留）。
   useEffect(() => {
-    let cancelled = false;
-    void listProviders().then(
-      (statuses) => {
-        if (cancelled) return;
-        setProviderOptions(statuses.filter((p) => p.hasKey));
-      },
-      () => undefined,
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-  useEffect(() => {
-    let cancelled = false;
-    void listProviderCatalog().then(
-      (entries) => {
-        if (cancelled) return;
-        const labels: Record<string, string> = {};
-        for (const entry of entries) {
-          if (entry.chat) labels[entry.id] = entry.label;
-        }
-        if (Object.keys(labels).length > 0) setProviderLabels(labels);
-      },
-      () => undefined,
-    );
-    return () => {
-      cancelled = true;
-    };
+    try {
+      const raw = window.localStorage.getItem(MODEL_SELECTION_KEY);
+      if (raw === null) return;
+      const parsed = JSON.parse(raw) as { provider?: string | null; model?: string | null };
+      if (typeof parsed.provider === "string" && parsed.provider !== "") setChatProvider(parsed.provider);
+      if (typeof parsed.model === "string" && parsed.model !== "") setChatModel(parsed.model);
+    } catch {
+      // 损坏的本地记录直接忽略。
+    }
   }, []);
 
-  // 点击选择器外部时收起菜单。
-  const pickerRef = useRef<HTMLDivElement>(null);
+
+
+  // 选择变化即持久化，刷新 / 重启后仍是同一个模型。
   useEffect(() => {
-    if (!providerMenuOpen) return;
-    function onPointerDown(event: PointerEvent): void {
-      if (pickerRef.current && !pickerRef.current.contains(event.target as Node)) {
-        setProviderMenuOpen(false);
-      }
+    try {
+      window.localStorage.setItem(INTENSITY_KEY, String(intensity));
+    } catch {
+      // 隐私模式写不进去也不影响本轮。
     }
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, [providerMenuOpen]);
+  }, [intensity]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        MODEL_SELECTION_KEY,
+        JSON.stringify({ provider: chatProvider, model: chatModel }),
+      );
+    } catch {
+      // 隐私模式写不进去也不影响本轮选择。
+    }
+  }, [chatProvider, chatModel]);
+
+
 
   // Bumped on session switch / new draft; in-flight events with a stale
   // token are dropped (the backend finishes persisting regardless).
@@ -430,12 +465,14 @@ function ChatView({ pending, onPendingConsumed }: ChatViewProps): React.JSX.Elem
     if (!busy && queueRef.current.length > 0) drainQueue();
   }, [busy, queue.length]);
 
-  // Auto-grow the composer with its content, capped at ~8 lines.
+  // Auto-grow the composer with its content; past 200px it stays fixed and scrolls.
   useEffect(() => {
     const el = inputRef.current;
     if (el === null) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+    const next = Math.min(el.scrollHeight, 200);
+    el.style.height = `${next}px`;
+    el.style.overflowY = el.scrollHeight > 200 ? "auto" : "hidden";
   }, [input]);
 
   // 薄入口页（简历/PPT）经 sessionStorage 带来的草稿：mount 时取走一次，
@@ -467,14 +504,7 @@ function ChatView({ pending, onPendingConsumed }: ChatViewProps): React.JSX.Elem
 
   useEffect(() => {
     let cancelled = false;
-    // 薄入口页（简历/PPT）一次性跳转模式：取走即用。
-    const jumpMode = window.sessionStorage.getItem(CHAT_MODE_JUMP_KEY);
-    if (jumpMode !== null) {
-      window.sessionStorage.removeItem(CHAT_MODE_JUMP_KEY);
-      const normalized = normalizeChatMode(jumpMode);
-      setMode(normalized);
-      window.localStorage.setItem(CHAT_MODE_STORAGE_KEY, normalized);
-    }
+    void listWorkspaces().then(setWorkspaces, () => undefined);
     void listSessions().then(
       (rows) => {
         if (cancelled) return;
@@ -484,14 +514,11 @@ function ChatView({ pending, onPendingConsumed }: ChatViewProps): React.JSX.Elem
         // 点「对话」进入时自动落到最近的会话（列表首位）；但命令面板已
         // 指定目标会话时让位——pending effect 负责选中，避免竞态覆盖。
         if (pending?.kind === "open-session") return;
-        const expected = jumpMode !== null ? normalizeChatMode(jumpMode) : mode;
-        const visible = visibleSessionRows(rows, expected);
         // 优先回到上次停留的会话（切视图/重启后便于恢复进行中的回合），否则落最近会话。
         const stored = window.localStorage.getItem(ACTIVE_SESSION_KEY);
-        const storedRow = stored === null ? undefined : visible.find((row) => row.chatSessionId === stored);
+        const storedRow = stored === null ? undefined : rows.find((row) => row.chatSessionId === stored);
         if (storedRow !== undefined) selectSession(storedRow.chatSessionId);
-        else if (expected === "chat" && rows.length > 0) selectSession(rows[0].chatSessionId);
-        else if (expected !== "chat" && visible.length > 0) selectSession(visible[0].chatSessionId);
+        else if (rows.length > 0) selectSession(rows[0].chatSessionId);
       },
       (err) => {
         if (!cancelled) setLoadError(toErrorMessage(err));
@@ -695,8 +722,52 @@ function ChatView({ pending, onPendingConsumed }: ChatViewProps): React.JSX.Elem
     inputRef.current?.focus();
   }
 
+  // 窗口重新聚焦时刷新一次，避免卡片数字过期。
+  useEffect(() => {
+    function onFocus(): void {
+      refreshFileEdits(activeIdRef.current);
+    }
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // 会话切换（含刷新后恢复）时加载已编辑文件；done 事件里也会再刷新一次。
+  useEffect(() => {
+    refreshFileEdits(activeId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeId]);
+
+  /** 刷新当前会话的「已编辑文件」清单：工作区优先用 git 改动，否则用工具层记录。 */
+  function refreshFileEdits(sessionId: string | null, workspaceOverride?: string): void {
+    if (sessionId === null) {
+      setFileEdits([]);
+      return;
+    }
+    const workspace =
+      workspaceOverride ?? sessions.find((item) => item.chatSessionId === sessionId)?.workspaceDir ?? "";
+    if (workspace !== "") {
+      void workspaceGitChanges(workspace, sessionId).then(
+        (rows) =>
+          setFileEdits(
+            rows.map((row) => ({ path: row.path, added: row.added, removed: row.removed, updatedAt: 0 })),
+          ),
+        () => setFileEdits([]),
+      );
+      return;
+    }
+    void listFileEdits(sessionId).then(setFileEdits, () => setFileEdits([]));
+  }
+
   function selectSession(sessionId: string): void {
     if (sessionId === activeId) return;
+    // 会话的科研绑定跟随切换：有绑定就切到该项目，没有则解除。
+    refreshFileEdits(sessionId);
+    const target = sessions.find((item) => item.chatSessionId === sessionId);
+    if (target !== undefined) {
+      if (target.researchProjectId !== "") setActiveResearchProject(target.researchProjectId);
+      else setActiveResearchProject(null);
+    }
     // 排队消息属于旧会话，切走即清空，避免自动发到新会话。
     clearQueue("切换会话");
     activeIdRef.current = sessionId;
@@ -713,10 +784,22 @@ function ChatView({ pending, onPendingConsumed }: ChatViewProps): React.JSX.Elem
         if (rows.some((row) => row.status === "pending")) {
           void getLiveChatState(sessionId).then(
             (state) => {
-              if (state === null || runToken.current !== token) return;
+              if (runToken.current !== token) return;
+              if (state === null) {
+                // 上次回合没有跑完就被中断（关应用 / 崩溃 / 后端已停止）：
+                // 清掉 pending 状态，避免永久显示「生成中」。
+                void stopChat(sessionId).catch(() => undefined);
+                setMessages((prev) =>
+                  prev.map((message) =>
+                    message.role === "assistant" && message.status === "pending"
+                      ? { ...message, status: "failed" as const, error: "上次生成已中断，可点重试重新生成" }
+                      : message,
+                  ),
+                );
+                return;
+              }
               setBusy(true);
               setLiveAgent(state.liveAgent ?? null);
-              setPlanView(state.plan ?? null);
               applyLiveSnapshot(state, { setMessages });
             },
             () => undefined,
@@ -746,13 +829,12 @@ function ChatView({ pending, onPendingConsumed }: ChatViewProps): React.JSX.Elem
             setBusy(true);
             setStopping(false);
             setLiveAgent(state.liveAgent ?? null);
-            setPlanView(state.plan ?? null);
             applyLiveSnapshot(state, { setMessages });
           } else if (hydrated) {
             hydrated = false;
             setBusy(false);
             setLiveAgent(null);
-            setPlanView(null);
+            
             void getHistory(activeId).then(
               (rows) => {
                 if (!cancelled) setMessages(historyToUiMessages(rows));
@@ -773,41 +855,24 @@ function ChatView({ pending, onPendingConsumed }: ChatViewProps): React.JSX.Elem
   }, [activeId]);
 
   /** Draft state: an unnamed conversation created on the first message. */
-  function startDraft(): void {
+  /** 新建对话并绑定科研项目（项目上下文是全局状态，切到该项目再开草稿）。 */
+  function startResearchChat(projectId: string): void {
+    setActiveResearchProject(projectId);
+    startDraft();
+    setDraftResearch(projectId);
+  }
+
+  function startDraft(workspace: string | null = null): void {
     // 新建草稿会切离当前会话，排队消息一并清空。
     clearQueue("新建对话");
+    setFileEdits([]);
+    setDraftWorkspace(workspace);
+    setDraftResearch(null);
     activeIdRef.current = null;
     runToken.current += 1;
     window.localStorage.removeItem(ACTIVE_SESSION_KEY);
     setActiveId(null);
     setMessages([]);
-  }
-
-  /** 按模式过滤会话：普通对话隐藏带类型后缀的会话，简历/PPT 只看自己的。 */
-  function visibleSessionRows(
-    rows: ChatSessionRow[],
-    forMode: ChatMode,
-  ): ChatSessionRow[] {
-    if (forMode === "chat") {
-      return rows.filter(
-        (row) =>
-          !row.title.endsWith(MODE_SUFFIX.resume) &&
-          !row.title.endsWith(MODE_SUFFIX.slides),
-      );
-    }
-    return rows.filter((row) => row.title.endsWith(MODE_SUFFIX[forMode]));
-  }
-
-  /** 切换模式：持久化；当前会话不属于新模式时回到草稿态（消息区随之换场）。 */
-  function switchMode(next: ChatMode): void {
-    if (next === mode) return;
-    setMode(next);
-    window.localStorage.setItem(CHAT_MODE_STORAGE_KEY, next);
-    const active = sessions.find((row) => row.chatSessionId === activeId);
-    const expected = next === "chat" ? "" : MODE_SUFFIX[next];
-    if (activeId !== null && !(active?.title ?? "").endsWith(expected)) {
-      startDraft();
-    }
   }
 
   async function removeSession(sessionId: string): Promise<void> {
@@ -861,29 +926,29 @@ function ChatView({ pending, onPendingConsumed }: ChatViewProps): React.JSX.Elem
         // 学术工具改动了项目数据 → 控制台/文献页下一次可见时刷新。
         if (event.action.startsWith("academic_")) notifyResearchDataChanged();
         // 主 agent 对用户透明：只显示进度，不暴露身份。
-        setLiveAgent({ name: "", action: describeStep(event.action, event.query), step: event.step });
+        setLiveAgent({ name: "", action: stepText(event.action, event.query), step: event.step });
         setMessages((prev) => {
           if (prev.length === 0 || prev[prev.length - 1].role !== "assistant") return prev;
           const next = [...prev];
           const last = next[next.length - 1];
           next[next.length - 1] = {
             ...last,
-            steps: [...last.steps, describeStep(event.action, event.query)],
+            steps: [...last.steps, toStepView(event.action, event.query, event)],
           };
           return next;
         });
         break;
       case "plan":
-        setPlanView({ version: event.version, steps: event.steps });
+        // 计划不再内联展示：agent 计划由顶栏「计划」面板读取（chat_live_agents）。
         break;
       case "subStep":
         setAgentRuns((prev) => ({
           ...prev,
-          [event.agent]: { action: describeStep(event.action, event.query), step: event.step },
+          [event.agent]: { action: stepText(event.action, event.query), step: event.step },
         }));
         setLiveAgent({
           name: `${event.agent}（子代理）`,
-          action: describeStep(event.action, event.query),
+          action: stepText(event.action, event.query),
           step: event.step,
         });
         setMessages((prev) => {
@@ -894,7 +959,7 @@ function ChatView({ pending, onPendingConsumed }: ChatViewProps): React.JSX.Elem
             ...last,
             steps: [
               ...last.steps,
-              `子agent步骤（${event.agent}）· ${describeStep(event.action, event.query)}`,
+              toStepView(event.action, event.query, { step: event.step, agent: event.agent }),
             ],
           };
           return next;
@@ -992,6 +1057,7 @@ function ChatView({ pending, onPendingConsumed }: ChatViewProps): React.JSX.Elem
         );
         break;
       case "done":
+        refreshFileEdits(activeIdRef.current);
         // A manual interrupt with zero streamed text would otherwise leave an
         // empty bubble — fill in the same marker the backend persists.
         setMessages((prev) => {
@@ -1016,13 +1082,12 @@ function ChatView({ pending, onPendingConsumed }: ChatViewProps): React.JSX.Elem
         interruptRequestedRef.current = false;
         setLiveAgent(null);
         setAgentRuns({});
-        setPlanView(null);
         break;
       case "error":
         patchLastAssistant({ status: "failed", error: event.message });
         setLiveAgent(null);
         setAgentRuns({});
-        setPlanView(null);
+        
         break;
     }
   }
@@ -1082,17 +1147,13 @@ function ChatView({ pending, onPendingConsumed }: ChatViewProps): React.JSX.Elem
   ): Promise<boolean> {
     localCounter.current += 1;
     setLiveAgent({ name: "", action: "思考中…", step: 0 });
-    setPlanView(null);
 
     // Resolve or create the target conversation first.
     let sid = activeIdRef.current;
     try {
       if (sid === null) {
-        // 非对话模式显式命名「摘要——类型」：后端只改默认名，显式命名
-        // 不会被自动标题覆盖，主聊天侧栏与模式过滤都靠这个后缀。
-        const created = await createSession(
-          mode === "chat" ? undefined : `${chatTitlePrefix(question)}${MODE_SUFFIX[mode]}`,
-        );
+        const created = await createSession(undefined, draftWorkspace, draftResearch);
+      refreshFileEdits(created.chatSessionId, created.workspaceDir);
         sid = created.chatSessionId;
         activeIdRef.current = sid;
         setSessions((prev) => [created, ...prev]);
@@ -1189,14 +1250,12 @@ function ChatView({ pending, onPendingConsumed }: ChatViewProps): React.JSX.Elem
     streamingSessionRef.current = targetId;
     let succeeded = false;
     try {
-      // 科研项目上下文只在「对话」模式注入：简历 / PPT 是独立生成流程，
-      // 不能继承科研控制台绑定的项目简报，否则产出的简历 / PPT 会被科研阶段、
-      // 文献与数据带偏（这正是"做 PPT 却像在做科研"的根因）。
-      const researchProjectId = mode === "chat" ? getActiveResearchProjectId() : null;
+      const researchProjectId = getActiveResearchProjectId();
       await chatAsk(
         targetId,
         question,
         (event) => {
+          lastEventAtRef.current = Date.now();
           if (runToken.current === token) applyEvent(event);
         },
         chatProvider,
@@ -1204,6 +1263,8 @@ function ChatView({ pending, onPendingConsumed }: ChatViewProps): React.JSX.Elem
         imageDataUrls,
         researchProjectId,
         regenerate,
+        chatModel,
+        intensity,
       );
       // 技能是单次注入：随本轮发出后即清除（retry 不带技能；队列消息不带技能，
       // 因此也不消费用户为下一轮手动附加的技能）。
@@ -1229,6 +1290,78 @@ function ChatView({ pending, onPendingConsumed }: ChatViewProps): React.JSX.Elem
     // 队列续发会开启新一轮并刷新 token，但会话未变时仍算本轮成功。
     return succeeded && (runToken.current === token || activeIdRef.current === targetId);
   }
+
+  /**
+   * 停止当前生成：先让后端收尾（置取消、把 pending 消息标失败、清实时快照），
+   * 同时本地立即回到可输入状态——不依赖后端那次可能很慢的模型调用自己结束。
+   */
+  async function requestStop(sessionId: string): Promise<void> {
+    interruptRequestedRef.current = true;
+    setStopping(true);
+    try {
+      await stopChat(sessionId);
+    } catch {
+      // 后端不可达也要让 UI 退出「生成中」。
+    }
+    forceStopLocal();
+  }
+
+  /** 本地收尾：清 busy / 实时态，把仍 pending 的助手气泡标为已停止。 */
+  function forceStopLocal(): void {
+    // 让旧回合的后续事件失效（不会再把内容写回已停止的气泡）。
+    runToken.current += 1;
+    runningRef.current = false;
+    streamingSessionRef.current = null;
+    setMessages((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      if (last.role !== "assistant" || last.status !== "pending") return prev;
+      const next = [...prev];
+      next[next.length - 1] = {
+        ...last,
+        status: "failed",
+        error: "已手动停止本次生成",
+        content: last.content.trim() === "" ? "" : last.content,
+      };
+      return next;
+    });
+    setBusy(false);
+    setStopping(false);
+    setLiveAgent(null);
+    setAgentRuns({});
+    interruptRequestedRef.current = false;
+    // 后端可能稍后才真正落库，延迟再对一次历史。
+    const sessionId = activeIdRef.current;
+    if (sessionId !== null) {
+      window.setTimeout(() => {
+        void getHistory(sessionId).then(
+          (rows) => {
+            if (activeIdRef.current === sessionId) setMessages(historyToUiMessages(rows));
+          },
+          () => undefined,
+        );
+      }, 1500);
+    }
+    drainQueue();
+  }
+
+  // 慢响应提示：长时间没有流式事件时只提示，不自动停止。
+  // （自动 stop 会被后端记为「用户中断」，用户并没有点停止，属于误判。）
+  const lastEventAtRef = useRef(0);
+  useEffect(() => {
+    if (!busy) return;
+    lastEventAtRef.current = Date.now();
+    const timer = window.setInterval(() => {
+      if (!busyRef.current) return;
+      if (Date.now() - lastEventAtRef.current < 180_000) return;
+      setLiveAgent((prev) =>
+        prev === null
+          ? prev
+          : { ...prev, action: "仍在生成…（响应较慢，可继续等待或手动停止）" },
+      );
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [busy]);
 
   /** 重新生成最后一条助手回答：本地移除旧回复，后端替换落库记录。 */
   function regenerate(messageId: string): void {
@@ -1272,20 +1405,132 @@ function ChatView({ pending, onPendingConsumed }: ChatViewProps): React.JSX.Elem
     void runTurn(activeId, question);
   }
 
-  const modeIndex = Math.max(
-    0,
-    CHAT_MODE_TABS.findIndex((option) => option.id === mode),
-  );
+  /** 当前会话（或草稿）绑定的项目目录；null = 普通对话。 */
+  const activeSession = sessions.find((row) => row.chatSessionId === activeId);
+  const activeWorkspace =
+    activeId === null ? draftWorkspace : (activeSession?.workspaceDir ?? "") || null;
+
+  // 工作区菜单：点外面或按 Esc 收起（菜单在顶栏，不能遮挡输入区）。
+  useEffect(() => {
+    if (!wsMenuOpen) return;
+    function onPointerDown(event: PointerEvent): void {
+      const target = event.target as HTMLElement | null;
+      if (target !== null && target.closest(".ws-picker") !== null) return;
+      setWsMenuOpen(false);
+    }
+    function onKeyDown(event: KeyboardEvent): void {
+      if (event.key === "Escape") setWsMenuOpen(false);
+    }
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [wsMenuOpen]);
+
+  /** 侧边栏点工作区：开一个绑定到该文件夹的新对话。 */
+  async function selectWorkspace(path: string | null): Promise<void> {
+    startDraft(path);
+    if (path !== null) {
+      try {
+        await openWorkspace(path);
+        setWorkspaces(await listWorkspaces());
+      } catch {
+        // 目录可能已被删除：仍允许以该路径开草稿，后续工具会报明确错误。
+      }
+    }
+  }
+
+  /** 侧边栏「+ 文件夹」：选一个目录并作为新对话的工作区。 */
+  async function openWorkspaceFolder(): Promise<void> {
+    const picked = await pickFolder({
+      directory: true,
+      multiple: false,
+      title: "打开项目文件夹（作为工作区）",
+    });
+    if (typeof picked !== "string" || picked.trim() === "") return;
+    try {
+      const row = await openWorkspace(picked);
+      setWorkspaces(await listWorkspaces());
+      startDraft(row.path);
+    } catch (err) {
+      setLoadError(toErrorMessage(err));
+    }
+  }
+
+  /** 从列表移除工作区（不删除磁盘文件）。 */
+  async function forgetWorkspace(id: string): Promise<void> {
+    try {
+      await removeWorkspace(id);
+      setWorkspaces((prev) => prev.filter((workspace) => workspace.id !== id));
+    } catch (err) {
+      setLoadError(toErrorMessage(err));
+    }
+  }
+
+  /** 把当前对话（草稿或已有会话）切到某个工作区；null = 普通对话。 */
+  async function applyWorkspace(path: string | null): Promise<void> {
+    setWsMenuOpen(false);
+    if (activeId === null) {
+      setDraftWorkspace(path);
+      if (path !== null) {
+        try {
+          await openWorkspace(path);
+          setWorkspaces(await listWorkspaces());
+        } catch {
+          // 目录已被删除时仍允许保留草稿，工具层会给出明确错误。
+        }
+      }
+      return;
+    }
+    try {
+      const row = await setSessionWorkspace(activeId, path);
+      setSessions((prev) =>
+        prev.map((session) => (session.chatSessionId === row.chatSessionId ? row : session)),
+      );
+      if (path !== null) setWorkspaces(await listWorkspaces());
+    } catch (err) {
+      setLoadError(toErrorMessage(err));
+    }
+  }
+
+  /** 顶栏「打开文件夹」：选目录，记入工作区并应用到当前对话。 */
+  async function pickAndApplyWorkspace(): Promise<void> {
+    const picked = await pickFolder({
+      directory: true,
+      multiple: false,
+      title: "选择项目文件夹（agent 将在这里写代码）",
+    });
+    if (typeof picked !== "string" || picked.trim() === "") return;
+    try {
+      const row = await openWorkspace(picked);
+      setWorkspaces(await listWorkspaces());
+      await applyWorkspace(row.path);
+    } catch (err) {
+      setLoadError(toErrorMessage(err));
+    }
+  }
+
+
 
   return (
     <div className={collapsed ? "chat-layout chat-layout--folded" : "chat-layout"}>
       <SessionSidebar
-        sessions={visibleSessionRows(sessions, mode)}
+        sessions={sessions}
+        workspaces={workspaces}
+        researchProjects={researchOptions}
+        onCreateWithResearch={startResearchChat}
+        currentWorkspace={activeWorkspace}
+        onSelectWorkspace={(path) => void selectWorkspace(path)}
+        onOpenWorkspaceFolder={() => void openWorkspaceFolder()}
+        onForgetWorkspace={(id) => void forgetWorkspace(id)}
+        onToggleWorkspaceMenu={() => setWsMenuOpen((value) => !value)}
         activeId={activeId}
         collapsed={collapsed}
         onToggleCollapsed={() => setCollapsed((value) => !value)}
         onSelect={selectSession}
-        onCreate={startDraft}
+        onCreate={() => startDraft()}
         onRename={(id, title) => void doRename(id, title)}
         onDelete={(id) => void removeSession(id)}
         onSummarize={(id) =>
@@ -1295,9 +1540,9 @@ function ChatView({ pending, onPendingConsumed }: ChatViewProps): React.JSX.Elem
           })
         }
       />
-      <div className="chat-main">
+      <div className="chat-main" ref={mainRef}>
         {/* 科研项目提示条只在「对话」模式出现；简历 / PPT 模式与科研无关。 */}
-        {researchProject !== null && mode === "chat" && (
+        {researchProject !== null && (
           <div className="chat-research-bar" role="status">
             <span>科研项目</span>
             <b>{researchProject.title}</b>
@@ -1318,71 +1563,160 @@ function ChatView({ pending, onPendingConsumed }: ChatViewProps): React.JSX.Elem
             </button>
           </div>
         )}
-        {/* 顶栏：左 = 模式分段（Gemini 式），右 = 后台任务入口。 */}
         <div className="chat-topbar">
-          <div className="chat-mode" role="tablist" aria-label="对话模式">
-            <span
-              className="chat-mode__thumb"
-              style={{ transform: "translateX(" + modeIndex * 100 + "%)" }}
-              aria-hidden="true"
-            />
-            {CHAT_MODE_TABS.map((option) => (
-              <button
-                key={option.id}
-                type="button"
-                role="tab"
-                aria-selected={mode === option.id}
-                className={mode === option.id ? "chat-mode__seg is-active" : "chat-mode__seg"}
-                onClick={() => switchMode(option.id)}
-              >
-                {option.label}
-              </button>
-            ))}
+          <div className="ws-picker">
+            <button
+              type="button"
+              className={activeWorkspace === null ? "workspace-chip workspace-chip--empty" : "workspace-chip"}
+              title={activeWorkspace ?? "当前是普通对话，点击选择工作区"}
+              aria-haspopup="menu"
+              aria-expanded={wsMenuOpen}
+              onClick={() => setWsMenuOpen((value) => !value)}
+            >
+              <span className="workspace-chip__icon" aria-hidden="true">
+                <FolderGlyph />
+              </span>
+              <span className="workspace-chip__name">
+                {activeWorkspace === null ? "选择工作区" : workspaceName(activeWorkspace)}
+              </span>
+            </button>
+            {wsMenuOpen && (
+              <div className="ws-menu" role="menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={activeWorkspace === null ? "ws-menu__item is-active" : "ws-menu__item"}
+                  onClick={() => void applyWorkspace(null)}
+                >
+                  普通对话
+                  <span className="ws-menu__hint">不绑定文件夹</span>
+                </button>
+                {workspaces.map((workspace) => (
+                  <button
+                    key={workspace.id}
+                    type="button"
+                    role="menuitem"
+                    className={
+                      activeWorkspace === workspace.path ? "ws-menu__item is-active" : "ws-menu__item"
+                    }
+                    title={workspace.path}
+                    onClick={() => void applyWorkspace(workspace.path)}
+                  >
+                    {workspace.name}
+                    <span className="ws-menu__hint">{workspace.path}</span>
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="ws-menu__item ws-menu__open"
+                  onClick={() => void pickAndApplyWorkspace()}
+                >
+                  + 打开文件夹…
+                </button>
+              </div>
+            )}
           </div>
-          <span className="chat-topbar__spacer" />
-          {(Object.keys(agentRuns).length > 0 || bgActive > 0) && (
-            <div className="agent-activity">
-              <button
-                type="button"
-                className={agentPanelOpen ? "agent-activity__trigger is-open" : "agent-activity__trigger"}
-                title="查看正在运行的 agent 与后台任务"
-                aria-expanded={agentPanelOpen}
-                onClick={() => setAgentPanelOpen((value) => !value)}
-              >
-                <span className="agent-activity__dot" aria-hidden="true" />
-                <span className="agent-activity__label">
-                  {Object.keys(agentRuns).length + bgActive} 个 agent 运行中
-                </span>
-              </button>
-              <AgentActivityPanel
-                open={agentPanelOpen}
-                onClose={() => setAgentPanelOpen(false)}
-                running={agentRuns}
-                sessionId={activeId}
-                onSpawn={() => setSpawnOpen(true)}
-              />
-            </div>
+          {activeWorkspace !== null && (
+            <button
+              type="button"
+              className={treeOpen ? "ws-tree-trigger is-open" : "ws-tree-trigger"}
+              title="查看工作区目录结构"
+              aria-label="工作区目录"
+              aria-expanded={treeOpen}
+              onClick={() => setTreeOpen((value) => !value)}
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" aria-hidden="true">
+                <path d="M2 4.5h4l1.2 1.4H14V13H2z" />
+                <path d="M5 8h6M5 10.5h4" strokeLinecap="round" />
+              </svg>
+              <span>目录</span>
+            </button>
           )}
-          <button
-            type="button"
-            className="chat-topbar__action"
-            title="把一件独立工作交给后台 agent，不占用当前对话"
-            onClick={() => setSpawnOpen(true)}
-          >
-            <span className="chat-topbar__icon" aria-hidden="true">
-              <TaskIcon />
-            </span>
-            <span className="chat-topbar__action-label">后台任务</span>
-          </button>
+          <div className="agent-activity">
+            <button
+              type="button"
+              className={agentPanelOpen ? "agent-activity__trigger is-open" : "agent-activity__trigger"}
+              title="查看团队的 DAG 计划与当前步骤"
+              aria-expanded={agentPanelOpen}
+              aria-label="团队与计划"
+              onClick={() => setAgentPanelOpen((value) => !value)}
+            >
+              <span className="agent-activity__icon" aria-hidden="true">
+                <TeamGlyph />
+              </span>
+              <span className="agent-activity__label">团队</span>
+              {(Object.keys(agentRuns).length + bgActive) > 0 && (
+                <span className="agent-activity__count">
+                  {Object.keys(agentRuns).length + bgActive}
+                </span>
+              )}
+            </button>
+            <AgentActivityPanel
+              open={agentPanelOpen}
+              onClose={() => setAgentPanelOpen(false)}
+              sessionId={activeId}
+            />
+          </div>
+          <BackgroundTasks sessionId={activeId} />
+          {activeId !== null && (
+            <button
+              type="button"
+              className="ws-tree-trigger"
+              title="开启新话题段：之后的消息不再自动带入之前的历史（旧内容仍可查询）"
+              onClick={() => {
+                if (activeId === null) return;
+                void newTopic(activeId).then(
+                  (epoch) => {
+                    toast.success(`已开启新话题段（第 ${epoch + 1} 段）：之前对话不再自动带入上下文，仍可在历史里查看`);
+                  },
+                  (err) => {
+                    toast.error("开启新话题失败：" + toErrorMessage(err));
+                  },
+                );
+              }}
+            >
+              <span>新话题</span>
+            </button>
+          )}
+          <span className="chat-topbar__spacer" />
+
         </div>
-        {/* key=mode：切换模式时消息区整棵重挂，触发 mode-in 过渡动画。 */}
+        {previewPath !== null && (
+          <FilePreviewDrawer
+            path={previewPath}
+            sessionId={activeId}
+            onClose={() => setPreviewPath(null)}
+          />
+        )}
+        {treeOpen && (
+          <WorkspaceTreeDrawer
+            sessionId={activeId ?? ""}
+            workspacePath={activeWorkspace}
+            workspaceName={activeWorkspace === null ? "工作区" : workspaceName(activeWorkspace)}
+            onClose={() => setTreeOpen(false)}
+            onPreview={(path) => setPreviewPath(path)}
+          />
+        )}
+        <ChatHistoryRail
+          hostRef={mainRef}
+          items={messages
+            .filter((message) => message.role === "user")
+            .map((message) => ({ id: message.id, text: message.content }))}
+        />
         <MessageList
-          key={mode}
-          mode={mode}
+          footer={
+            !busy &&
+            activeSession !== undefined &&
+            activeSession !== null &&
+            (activeSession.workspaceDir !== "" || activeSession.researchProjectId !== "") &&
+            fileEdits.length > 0 ? (
+              <EditedFilesCard edits={fileEdits} onSelect={setDiffFile} />
+            ) : null
+          }
           messages={messages}
           busy={busy}
           liveAgent={liveAgent}
-          planView={planView}
           onSuggestion={(text) => setInput(text)}
           onRetry={retry}
           onRegenerate={regenerate}
@@ -1590,78 +1924,17 @@ function ChatView({ pending, onPendingConsumed }: ChatViewProps): React.JSX.Elem
           >
             <PlusIcon />
           </button>
-          <div className="provider-picker" ref={pickerRef}>
-            <button
-              type="button"
-              className="provider-pill"
-              disabled={busy}
-              aria-label="选择对话模型"
-              title={
-                chatProvider === null
-                  ? "当前：默认模型（跟随模型配置）"
-                  : "当前：" + (providerLabels[chatProvider] ?? chatProvider)
-              }
-              onClick={() => {
-                setProviderMenuOpen((value) => !value);
-                // 每次展开都重拉：在模型配置里新配的 key 无需重进页面即可出现。
-                void listProviders().then(
-                  (statuses) => setProviderOptions(statuses.filter((p) => p.hasKey)),
-                  () => undefined,
-                );
-              }}
-            >
-              <SparkleIcon />
-              <span className="provider-pill__label">
-                {chatProvider === null
-                  ? "默认模型"
-                  : (providerLabels[chatProvider] ?? chatProvider)}
-              </span>
-              <ChevronDownIcon />
-            </button>
-            {providerMenuOpen && (
-              <div className="provider-menu" role="menu">
-                <button
-                  type="button"
-                  role="menuitem"
-                  className={
-                    chatProvider === null
-                      ? "provider-menu__item provider-menu__item--active"
-                      : "provider-menu__item"
-                  }
-                  onClick={() => {
-                    setChatProvider(null);
-                    setProviderMenuOpen(false);
-                  }}
-                >
-                  默认（跟随 API 设置）
-                </button>
-                {providerOptions
-                  .filter((p) => p.provider in providerLabels)
-                  .map((p) => (
-                    <button
-                      key={p.provider}
-                      type="button"
-                      role="menuitem"
-                      className={
-                        chatProvider === p.provider
-                          ? "provider-menu__item provider-menu__item--active"
-                          : "provider-menu__item"
-                      }
-                      onClick={() => {
-                        setChatProvider(p.provider);
-                        setProviderMenuOpen(false);
-                      }}
-                    >
-                      {providerLabels[p.provider] ?? p.provider}
-                      {p.isDefault ? " · 默认" : ""}
-                    </button>
-                  ))}
-                {providerOptions.filter((p) => p.provider in providerLabels).length === 0 && (
-                  <p className="provider-menu__empty">还没有已配置密钥的对话提供方</p>
-                )}
-              </div>
-            )}
-          </div>
+          <ModelPicker
+            busy={busy}
+            provider={chatProvider}
+            model={chatModel}
+            intensity={intensity}
+            onSelect={(nextProvider, nextModel) => {
+              setChatProvider(nextProvider);
+              setChatModel(nextModel);
+            }}
+            onIntensity={setIntensity}
+          />
           <span className="composer__spacer" aria-hidden="true" />
           {busy ? (
             <>
@@ -1682,12 +1955,7 @@ function ChatView({ pending, onPendingConsumed }: ChatViewProps): React.JSX.Elem
               title={stopping ? "正在中断…" : "停止生成"}
               onClick={() => {
                 if (activeId === null) return;
-                interruptRequestedRef.current = true;
-                setStopping(true);
-                void stopChat(activeId).catch(() => {
-                  interruptRequestedRef.current = false;
-                  setStopping(false);
-                });
+                void requestStop(activeId);
               }}
             >
               <StopIcon />
@@ -1714,15 +1982,25 @@ function ChatView({ pending, onPendingConsumed }: ChatViewProps): React.JSX.Elem
         <ChatUsageBar messages={messages} busy={busy} />
         </div>
       </div>
+      {diffFile !== null && activeSession !== undefined && activeSession !== null && activeSession.workspaceDir !== "" && (
+        <FileDiffDrawer
+          workspace={activeSession.workspaceDir}
+          sessionId={activeSession.chatSessionId}
+          file={diffFile}
+          onClose={() => setDiffFile(null)}
+          onStats={(path, added, removed) =>
+            setFileEdits((prev) =>
+              prev.map((item) => (item.path === path ? { ...item, added, removed } : item)),
+            )
+          }
+        />
+      )}
       {summaryTarget !== null && (
         <SummaryModal
           sessionId={summaryTarget.id}
           sessionTitle={summaryTarget.title}
           onClose={() => setSummaryTarget(null)}
         />
-      )}
-      {spawnOpen && (
-        <SpawnTaskModal sessionId={activeId} onClose={() => setSpawnOpen(false)} />
       )}
     </div>
   );

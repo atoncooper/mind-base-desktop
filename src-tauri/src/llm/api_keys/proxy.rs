@@ -33,8 +33,7 @@ static PROXY_SETTING: OnceLock<RwLock<ProxySetting>> = OnceLock::new();
 /// Hosts that must always connect directly: domestic mirrors an overseas
 /// proxy would only slow down (large model downloads), domestic LLM
 /// endpoints, plus loopback.
-const DIRECT_HOST_SUFFIXES: [&str; 8] = [
-    "bilibili.com",
+const DIRECT_HOST_SUFFIXES: [&str; 7] = [
     "hf-mirror.com",
     "modelscope.cn",
     "huaweicloud.com",
@@ -259,7 +258,6 @@ mod tests {
 
     #[test]
     fn host_bypass_list_matches_suffix_and_loopback() {
-        assert!(host_bypasses_proxy("api.bilibili.com"));
         assert!(host_bypasses_proxy("hf-mirror.com"));
         assert!(host_bypasses_proxy("HF-Mirror.COM.")); // case + trailing dot
         assert!(host_bypasses_proxy("mirrors.tuna.tsinghua.edu.cn"));
@@ -301,7 +299,6 @@ mod tests {
         );
         // Bypass list wins even with a proxy configured.
         assert_eq!(proxy_for_url("https://hf-mirror.com/big-model.bin"), None);
-        assert_eq!(proxy_for_url("https://api.bilibili.com/x"), None);
         assert_eq!(proxy_for_url("http://127.0.0.1:9123/health"), None);
         // Unknown scheme (ws://) is never proxied by the HTTP helper.
         assert_eq!(proxy_for_url("ws://example.com/socket"), None);

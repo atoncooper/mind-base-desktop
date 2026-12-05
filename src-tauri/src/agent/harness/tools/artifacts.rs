@@ -126,7 +126,7 @@ impl LocalTool for GenerateSlidesTool {
                         crate::knowledge::vectors::hybrid_search_conn(&conn, &query_vector, &topic, 6, None)
                     {
                         if let Ok(joined_hits) = crate::knowledge::ingest::join_metadata(&conn, raw) {
-                            let joined = crate::agent::chat::format_context_blocks(&joined_hits);
+                            let joined = crate::agent::core::format_context_blocks(&joined_hits);
                             if !joined.is_empty() {
                                 context_block = format!(
                                     "参考知识片段：

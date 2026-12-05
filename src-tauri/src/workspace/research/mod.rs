@@ -15,7 +15,7 @@
 mod ai;
 mod briefing;
 mod commands;
-mod files;
+pub(crate) mod files;
 // 论文/文件导入命令待 Lead 在 app/commands.rs 注册；注册后可移除 allow。
 #[allow(dead_code)]
 mod import;

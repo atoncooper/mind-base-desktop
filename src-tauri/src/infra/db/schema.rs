@@ -3,8 +3,9 @@
 use rusqlite::Connection;
 
 use super::migrations::{
-    ensure_chat_message_usage_column, ensure_manuscript_document_index,
-    migrate_manuscript_documents, migrate_quiz_records_to_sets, run_column_migrations,
+    drop_retired_tables, ensure_chat_message_usage_column, ensure_manuscript_document_index,
+    merge_summary_tables, migrate_manuscript_documents, migrate_quiz_records_to_sets,
+    run_column_migrations,
 };
 
 /// Schema bootstrap statement. Idempotent so it is safe to run on every launch.
@@ -27,19 +28,8 @@ pub(crate) const SCHEMA_SQL: &str =
          created_at  INTEGER NOT NULL,
          UNIQUE(doc_id, chunk_index)
      );
-     CREATE TABLE IF NOT EXISTS bili_session(
-         id            INTEGER PRIMARY KEY CHECK (id = 1),
-         sessdata      TEXT    NOT NULL,
-         bili_jct      TEXT    NOT NULL DEFAULT '',
-         dede_user_id  TEXT    NOT NULL DEFAULT '',
-         mid           INTEGER NOT NULL DEFAULT 0,
-         uname         TEXT    NOT NULL DEFAULT '',
-         face          TEXT    NOT NULL DEFAULT '',
-         refresh_token TEXT    NOT NULL DEFAULT '',
-         logged_in_at  INTEGER NOT NULL
-     );
      CREATE TABLE IF NOT EXISTS documents(
-         doc_id      TEXT PRIMARY KEY,                -- {bvid}:p{page_index}
+         doc_id      TEXT PRIMARY KEY,                -- file:<md5>; legacy video rows keep {bvid}:p{page_index}
          bvid        TEXT    NOT NULL,
          cid         INTEGER NOT NULL,
          page_index  INTEGER NOT NULL,
@@ -65,17 +55,34 @@ pub(crate) const SCHEMA_SQL: &str =
          chat_session_id TEXT NOT NULL UNIQUE,               -- 32-hex local id
          title           TEXT    NOT NULL DEFAULT '',
          status          TEXT    NOT NULL DEFAULT 'active',  -- active | deleted
+         context_epoch   INTEGER NOT NULL DEFAULT 0,         -- 话题段编号：切换话题时 +1，历史上下文按段隔离
          created_at      INTEGER NOT NULL,
          updated_at      INTEGER NOT NULL,
-         last_message_at INTEGER
+         last_message_at INTEGER,
+         -- 绑定的项目目录（Codex 式工作区）：空字符串 = 未绑定，agent 落笔区退回 agent-files/<agent>/
+         workspace_dir   TEXT    NOT NULL DEFAULT '',
+         -- 绑定的科研项目 id（空 = 普通/工作区对话）
+         research_project_id TEXT NOT NULL DEFAULT '',
+         -- 会话开始时的 git 基线（JSON：commit + untracked 列表），用于统计本次对话改动
+         git_baseline TEXT NOT NULL DEFAULT ''
      );
      CREATE INDEX IF NOT EXISTS idx_chat_sessions_updated ON chat_sessions(updated_at DESC);
+     -- 每个会话修改过的文件（行级增删累计），用于对话里的「已编辑文件」卡片
+     CREATE TABLE IF NOT EXISTS chat_file_edits(
+         session_id TEXT NOT NULL,
+         path       TEXT NOT NULL,
+         added      INTEGER NOT NULL DEFAULT 0,
+         removed    INTEGER NOT NULL DEFAULT 0,
+         updated_at INTEGER NOT NULL,
+         PRIMARY KEY(session_id, path)
+     );
      CREATE TABLE IF NOT EXISTS chat_messages(
          msg_id          TEXT PRIMARY KEY,                    -- 32-hex local id
          chat_session_id TEXT NOT NULL,
          role            TEXT NOT NULL,                       -- user | assistant
          content         TEXT NOT NULL,
          status          TEXT NOT NULL DEFAULT 'completed',   -- pending|completed|failed
+         epoch           INTEGER NOT NULL DEFAULT 0,          -- 话题段（与 chat_sessions.context_epoch 对应）
          sources         TEXT NOT NULL DEFAULT '[]',          -- JSON array
          model           TEXT NOT NULL DEFAULT '',
          error           TEXT NOT NULL DEFAULT '',
@@ -102,28 +109,49 @@ pub(crate) const SCHEMA_SQL: &str =
          created_at INTEGER NOT NULL
      );
      CREATE INDEX IF NOT EXISTS idx_note_revisions_note ON note_revisions(note_id, created_at DESC);
-     CREATE TABLE IF NOT EXISTS note_anchors(
-         id         TEXT PRIMARY KEY,
-         note_id    TEXT    NOT NULL,
-         bvid       TEXT    NOT NULL,
-         page_index INTEGER NOT NULL DEFAULT 1,
-         seconds    INTEGER NOT NULL DEFAULT 0,
-         label      TEXT    NOT NULL DEFAULT '',
-         created_at INTEGER NOT NULL
+     -- 主/子代理协调检查点：派发后台子代理时记下当时的上下文快照，
+     -- 主代理回合结束后用户仍可对话；子代理跑完可通过 checkpoint_id 取回
+     -- 上下文 + 结果继续协调（不误杀长任务，也不污染主对话上下文）。
+     CREATE TABLE IF NOT EXISTS agent_checkpoints(
+         checkpoint_id TEXT PRIMARY KEY,
+         session_id    TEXT NOT NULL,
+         agent_id      TEXT NOT NULL,
+         role          TEXT NOT NULL DEFAULT '',
+         task          TEXT NOT NULL DEFAULT '',
+         context       TEXT NOT NULL DEFAULT '',
+         result        TEXT NOT NULL DEFAULT '',
+         status        TEXT NOT NULL DEFAULT 'running',
+         created_at    INTEGER NOT NULL,
+         finished_at   INTEGER NOT NULL DEFAULT 0
      );
-     CREATE INDEX IF NOT EXISTS idx_note_anchors_note ON note_anchors(note_id);
+     CREATE INDEX IF NOT EXISTS idx_agent_checkpoints_session ON agent_checkpoints(session_id, created_at DESC);
+     -- 后台任务账本（run_background 进程 / run_command 命令）：内存注册表只
+     -- 保留运行中的单元，进程结束/被释放后由这张表保留历史，并按 session_id
+     -- 隔离——每个会话只看得到自己发起的任务，不串会话。
+     CREATE TABLE IF NOT EXISTS background_tasks(
+         task_id     TEXT PRIMARY KEY,                -- 运行时单元 id（run-…）
+         session_id  TEXT NOT NULL,                   -- 发起任务的会话
+         kind        TEXT NOT NULL DEFAULT 'background', -- background | command
+         label       TEXT NOT NULL DEFAULT '',
+         owner       TEXT NOT NULL DEFAULT '',        -- 申请方 agent run id
+         pid         INTEGER,
+         status      TEXT NOT NULL DEFAULT 'running', -- running|exited|failed|stopped|timeout|interrupted
+         exit_code   INTEGER,
+         started_at  INTEGER NOT NULL,
+         finished_at INTEGER,
+         stdout_path TEXT NOT NULL DEFAULT '',
+         stderr_path TEXT NOT NULL DEFAULT ''
+     );
+     CREATE INDEX IF NOT EXISTS idx_background_tasks_session
+         ON background_tasks(session_id, started_at DESC);
      CREATE TABLE IF NOT EXISTS session_summaries(
          session_id       TEXT PRIMARY KEY,
          summary          TEXT    NOT NULL,
          kept_count       INTEGER NOT NULL,
          compressed_count INTEGER NOT NULL,
-         updated_at       INTEGER NOT NULL
-     );
-     CREATE TABLE IF NOT EXISTS session_summary_docs(
-         session_id    TEXT PRIMARY KEY,
-         content       TEXT    NOT NULL,
-         message_count INTEGER NOT NULL,
-         created_at    INTEGER NOT NULL
+         updated_at       INTEGER NOT NULL,
+         message_count    INTEGER NOT NULL DEFAULT 0,
+         epoch            INTEGER NOT NULL DEFAULT 0
      );
      -- L2 blackboard (plan/1.0.10-AgentMemory §5): structured findings sub-
      -- agents auto-deposit through the delegate bridge. Written ONLY via
@@ -131,6 +159,7 @@ pub(crate) const SCHEMA_SQL: &str =
      CREATE TABLE IF NOT EXISTS session_findings(
          id         INTEGER PRIMARY KEY AUTOINCREMENT,
          session_id TEXT    NOT NULL,
+         epoch      INTEGER NOT NULL DEFAULT 0,   -- 话题段（黑板也按段隔离）
          agent      TEXT    NOT NULL,
          topic      TEXT    NOT NULL,
          finding    TEXT    NOT NULL,
@@ -139,12 +168,6 @@ pub(crate) const SCHEMA_SQL: &str =
      );
      CREATE INDEX IF NOT EXISTS idx_session_findings_session
          ON session_findings(session_id, created_at DESC);
-     -- L5 memory-agent retrieval window (per session, survives restarts).
-     CREATE TABLE IF NOT EXISTS memory_windows(
-         session_id TEXT PRIMARY KEY,
-         entries    TEXT    NOT NULL,
-         updated_at INTEGER NOT NULL
-     );
      CREATE TABLE IF NOT EXISTS skill_settings(
          name    TEXT PRIMARY KEY,
          enabled INTEGER NOT NULL DEFAULT 1
@@ -200,6 +223,15 @@ pub(crate) const SCHEMA_SQL: &str =
      );
      CREATE INDEX IF NOT EXISTS idx_mind_map_snapshots
          ON mind_map_snapshots(map_id, created_at DESC);
+     -- 工作区（Codex 式项目）：打开过的项目文件夹；对话绑定到某个工作区。
+     CREATE TABLE IF NOT EXISTS workspaces(
+         id             TEXT PRIMARY KEY,
+         name           TEXT NOT NULL DEFAULT '',
+         path           TEXT NOT NULL UNIQUE,
+         created_at     INTEGER NOT NULL,
+         last_opened_at INTEGER NOT NULL
+     );
+     CREATE INDEX IF NOT EXISTS idx_workspaces_recent ON workspaces(last_opened_at DESC);
      CREATE TABLE IF NOT EXISTS research_projects(
          id            TEXT PRIMARY KEY,
          title         TEXT NOT NULL,
@@ -413,16 +445,7 @@ pub(crate) const SCHEMA_SQL: &str =
      );
      CREATE INDEX IF NOT EXISTS idx_llm_usage_ts ON llm_usage(ts DESC);
      CREATE INDEX IF NOT EXISTS idx_llm_usage_session ON llm_usage(session_id, ts DESC);
-     CREATE INDEX IF NOT EXISTS idx_llm_usage_task ON llm_usage(task_id, ts DESC);
-     -- 主 agent 自建的自定义子代理（角色提示词 + 描述），可被 delegate_to_agent 复用。
-     CREATE TABLE IF NOT EXISTS custom_agents(
-         id            TEXT PRIMARY KEY,
-         name          TEXT NOT NULL UNIQUE,
-         description   TEXT NOT NULL DEFAULT '',
-         system_prompt TEXT NOT NULL DEFAULT '',
-         created_at    INTEGER NOT NULL,
-         updated_at    INTEGER NOT NULL
-     );";
+     CREATE INDEX IF NOT EXISTS idx_llm_usage_task ON llm_usage(task_id, ts DESC);";
 
 /// Apply pragmas plus schema bootstrap to a fresh connection.
 pub(super) fn ensure_schema(conn: &Connection) -> Result<(), String> {
@@ -437,6 +460,9 @@ pub(super) fn ensure_schema(conn: &Connection) -> Result<(), String> {
     ensure_chat_message_usage_column(conn);
     migrate_quiz_records_to_sets(conn);
     migrate_manuscript_documents(conn);
+    merge_summary_tables(conn);
+    // B 站集成移除后的清理：旧库里的登录态（含明文 cookie）与视频锚点表。
+    drop_retired_tables(conn);
     backfill_vectors_fts(conn);
     Ok(())
 }

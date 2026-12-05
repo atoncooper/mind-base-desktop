@@ -1,26 +1,4 @@
-/**
- * Typed access to the exports listing (`exports_list` on the Rust side).
- *
- * 生成记录：对话工具（generate_resume / generate_slides）产出的文件都落在
- * 数据目录的 exports/ 下，这里按修改时间倒序列出供入口页展示。
- */
-
-import { invoke } from "@tauri-apps/api/core";
-
-export interface ExportEntry {
-  name: string;
-  path: string;
-  /** "markdown" | "pptx" | raw extension for anything else. */
-  kind: string;
-  sizeBytes: number;
-  /** File mtime, epoch seconds. */
-  modifiedAt: number;
-}
-
-/** List generated artifacts, newest first. */
-export function listExports(): Promise<ExportEntry[]> {
-  return invoke<ExportEntry[]>("exports_list");
-}
+/** 文件大小的可读格式（产物卡片 / 文件库共用）。 */
 
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;

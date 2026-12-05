@@ -16,18 +16,6 @@ pub struct NoteListRow {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AnchorRow {
-    pub id: String,
-    pub bvid: String,
-    pub page_index: i64,
-    pub seconds: i64,
-    pub label: String,
-    pub url: String,
-    pub created_at: i64,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct NoteDetail {
     pub id: String,
     pub title: String,
@@ -35,7 +23,6 @@ pub struct NoteDetail {
     pub pinned: bool,
     pub created_at: i64,
     pub updated_at: i64,
-    pub anchors: Vec<AnchorRow>,
 }
 
 #[derive(Debug, Serialize)]

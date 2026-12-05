@@ -19,7 +19,7 @@ static SPEC_GIT: std::sync::LazyLock<ToolSpec> = std::sync::LazyLock::new(|| {
          需在「系统设置 → 命令执行」开启；本机需安装 git。\
          action：status（短状态+分支）/ diff（可选 staged、stat、path）/ log（oneline，可选 limit/path）/ \
          show（rev，默认 HEAD，可选 stat）/ branch（本地分支列表）/ add（paths 或 all）/ commit（message）。\
-         repo 必须是仓库根的绝对路径（如 D:/code/my-project）；省略时用应用数据目录（通常不是仓库）。\
+         repo 必须是仓库根的绝对路径（如 D:/code/my-project）；省略时用会话绑定的项目目录（未绑定时用应用数据目录，通常不是仓库）。\
          只有在用户明确要求时才执行 add / commit 这类写操作；提交前先用 status/diff 确认改动。\
          每次调用写入 <data_dir>/logs/shell-audit.jsonl；输出上限 16KB/流。",
         json!({

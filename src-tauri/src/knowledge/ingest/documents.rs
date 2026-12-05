@@ -1,4 +1,7 @@
-//! documents 表的读写：文档行状态流转、文档列表与删除命令。
+//! documents 表的读取：文档列表与删除命令。
+//!
+//! 视频分P 的写入端（状态流转）随 B 站功能一并移除；文件入库
+//! （`file_ingest`）自带写入逻辑，这里只保留两侧共用的读取/删除。
 
 use rusqlite::params;
 use serde::Serialize;
@@ -7,13 +10,7 @@ use tauri::State;
 use crate::infra::db::Db;
 use crate::knowledge::vectors;
 
-use super::pages::PageIdentity;
-
-// ---------------------------------------------------------------------------
-// Document rows
-// ---------------------------------------------------------------------------
-
-/// One ingested 分P, as shown in the workspace document list.
+/// One ingested document, as shown in the workspace document list.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentRow {
@@ -34,110 +31,15 @@ pub struct DocumentRow {
     pub updated_at: i64,
     pub url: String,
     /// video | file — file documents carry an absolute local path instead of
-    /// a B站 identity.
+    /// a video identity.
     pub source_type: String,
     pub file_path: String,
 }
 
-fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|delta| delta.as_secs() as i64)
-        .unwrap_or_default()
-}
-
-/// Canonical doc id for one 分P.
-pub(super) fn doc_id_of(bvid: &str, page_index: i64) -> String {
-    format!("{bvid}:p{page_index}")
-}
-
-/// Canonical B站 watch URL for one 分P.
+/// Canonical watch URL for one video 分P (empty bvid → no URL).
 pub(super) fn page_url(bvid: &str, page_index: i64) -> String {
     format!("https://www.bilibili.com/video/{bvid}?p={page_index}")
 }
-
-/// Insert-or-update a documents row while a page is in flight.
-pub(super) fn upsert_document_status(
-    conn: &rusqlite::Connection,
-    page: &PageIdentity<'_>,
-    status: &str,
-    error: &str,
-) -> Result<(), String> {
-    let now = now_secs();
-    conn.execute(
-        "INSERT INTO documents(doc_id, bvid, cid, page_index, video_title, page_title,
-                               upper_name, source, status, error, created_at, updated_at)
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, '', ?8, ?9, ?10, ?10)
-         ON CONFLICT(doc_id) DO UPDATE SET
-             cid = excluded.cid,
-             video_title = excluded.video_title,
-             page_title = excluded.page_title,
-             upper_name = excluded.upper_name,
-             status = excluded.status,
-             error = excluded.error,
-             updated_at = excluded.updated_at",
-        params![
-            page.doc_id,
-            page.bvid,
-            page.cid,
-            page.page_index,
-            page.video_title,
-            page.page_title,
-            page.upper_name,
-            status,
-            error,
-            now
-        ],
-    )
-    .map_err(|err| format!("failed to update document status: {err}"))?;
-    Ok(())
-}
-
-/// Finalize a documents row with its produced-content facts.
-pub(super) fn mark_document_done(
-    conn: &rusqlite::Connection,
-    doc_id: &str,
-    source: &str,
-    chunk_count: usize,
-    char_count: usize,
-    embed_model: &str,
-    embed_dim: i64,
-) -> Result<(), String> {
-    conn.execute(
-        "UPDATE documents
-         SET status = 'done', error = '', source = ?2, chunk_count = ?3,
-             char_count = ?4, embed_model = ?5, embed_dim = ?6, updated_at = ?7
-         WHERE doc_id = ?1",
-        params![
-            doc_id,
-            source,
-            chunk_count as i64,
-            char_count as i64,
-            embed_model,
-            embed_dim,
-            now_secs()
-        ],
-    )
-    .map_err(|err| format!("failed to finalize document: {err}"))?;
-    Ok(())
-}
-
-pub(super) fn mark_document_failed(
-    conn: &rusqlite::Connection,
-    doc_id: &str,
-    error: &str,
-) -> Result<(), String> {
-    conn.execute(
-        "UPDATE documents SET status = 'failed', error = ?2, updated_at = ?3 WHERE doc_id = ?1",
-        params![doc_id, error, now_secs()],
-    )
-    .map_err(|err| format!("failed to mark document failed: {err}"))?;
-    Ok(())
-}
-
-// ---------------------------------------------------------------------------
-// Document management + search + QA commands
-// ---------------------------------------------------------------------------
 
 /// Delete one ingested document (vectors + metadata row together).
 #[tauri::command]
@@ -175,12 +77,10 @@ pub fn list_documents(db: State<'_, Db>) -> Result<Vec<DocumentRow>, String> {
         .map_err(|err| format!("failed to list documents: {err}"))?;
     let rows = statement
         .query_map([], |row| {
-            // Column order above differs from row_to_document's expectation;
-            // map explicitly here.
             let doc_id: String = row.get(0)?;
             let bvid: String = row.get(1)?;
             let page_index: i64 = row.get(2)?;
-            // File documents (source_type = 'file') have no B站 identity —
+            // File documents (source_type = 'file') have no video identity —
             // their bvid column is empty and a watch URL would be bogus.
             let source_type: String = row.get(13)?;
             let file_path: String = row.get(14)?;
@@ -218,8 +118,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn doc_id_and_url_shapes_are_stable() {
-        assert_eq!(doc_id_of("BV1AbCdEfGhI", 2), "BV1AbCdEfGhI:p2");
+    fn page_url_shape_is_stable() {
         assert_eq!(
             page_url("BV1AbCdEfGhI", 3),
             "https://www.bilibili.com/video/BV1AbCdEfGhI?p=3"

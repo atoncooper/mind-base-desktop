@@ -11,12 +11,19 @@ import "@fontsource/geist-mono/500.css";
 // 仅用于笔记编辑/预览的书写面，UI 仍保持 Geist。
 import "lxgw-wenkai-screen-webfont/lxgwwenkaigbscreen.css";
 import App from "./App";
+import { applyUiScale, getUiScale } from "./lib/ui-scale";
 import { ToastProvider } from "./lib/toast";
+import { ConfirmProvider } from "./lib/confirm";
+
+// 启动即恢复用户设定的界面/字体缩放。
+applyUiScale(getUiScale());
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <ToastProvider>
-      <App />
+      <ConfirmProvider>
+        <App />
+      </ConfirmProvider>
     </ToastProvider>
   </React.StrictMode>,
 );

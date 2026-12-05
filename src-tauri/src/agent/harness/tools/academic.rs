@@ -953,8 +953,14 @@ mod tests {
             embed_client: None,
             chat_client: None,
             session_id: "test".to_string(),
-            agent: crate::agent::agents::AgentKind::Academic,
-            delegate: None,
+            agent: crate::agent::agents::AgentKind::Core,
+            run_id: "academic-test".to_string(),
+            agent_label: "academic".to_string(),
+            agent_dir: "academic".to_string(),
+            intensity: 2.0,
+            spawn: None,
+            spawn_depth: 0,
+            workspace: None,
         };
         (ctx, data_dir, project_id)
     }

@@ -87,7 +87,7 @@ impl LocalTool for ListNotesTool {
                     },
                     row.id,
                     row.char_count,
-                    crate::agent::chat::epoch_to_date(row.updated_at)
+                    crate::agent::core::epoch_to_date(row.updated_at)
                 )
             })
             .collect();

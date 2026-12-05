@@ -9,9 +9,11 @@
 //! loop with the full registry subset bound, delegation bridged reentrantly.
 
 pub(crate) mod lifecycle;
+pub(crate) mod live_agents;
 pub(crate) mod orchestrator;
 pub(crate) mod registry;
 pub(crate) mod runtime;
+pub(crate) mod runtime_units;
 pub(crate) mod scheduler;
 pub(crate) mod tasks;
 pub(crate) mod tools;
@@ -28,7 +30,9 @@ use std::sync::{Arc, OnceLock};
 use crate::agent::agents::AgentKind;
 
 pub(crate) use self::lifecycle::{spawn_cleanup_thread, LifecycleManager, BREAKER_OPEN_MESSAGE};
-pub(crate) use self::registry::{DelegateFn, SubStep, ToolContext, ToolOutput};
+pub(crate) use self::registry::{
+    SpawnFn, SpawnOutcome, SpawnRequest, SubStep, ToolContext, ToolOutput,
+};
 
 // Commands re-exported together with the `#[tauri::command]` wrapper macros
 // they generate, so `generate_handler!` keeps resolving them via this path.
@@ -43,9 +47,10 @@ pub(crate) use self::health::health;
 pub use self::interaction::InteractionView;
 #[allow(unused_imports)]
 pub use self::interaction::{InteractionField, InteractionOption};
-pub use self::plan::{PlanSnapshot, PlanStepView};
-pub(crate) use self::react::{add_usage, react_loop, ReactCallbacks, ReactOutcome};
-pub(crate) use self::subagent::{run_custom_agent, run_sub_agent};
+pub use self::live_agents::LiveAgentView;
+pub use self::plan::{PlanNodeView, PlanSnapshot};
+pub(crate) use self::react::{add_usage, react_loop, ReactCallbacks, ReactOutcome, StepInfo};
+pub(crate) use self::subagent::{run_kind_agent, spawn_channel, StepHook};
 
 /// Global singleton — agents/tools register once, every command shares it.
 static HARNESS: OnceLock<Arc<Harness>> = OnceLock::new();
@@ -102,9 +107,6 @@ impl Harness {
             .register(Box::new(tools::UpdateNoteTool));
         runtime
             .registry_mut()
-            .register(Box::new(tools::DelegateToAgentTool));
-        runtime
-            .registry_mut()
             .register(Box::new(tools::LoadSkillTool));
         runtime
             .registry_mut()
@@ -114,7 +116,29 @@ impl Harness {
             .registry_mut()
             .register(Box::new(tools::GetSessionFindingsTool));
         // Task planning — plan 调用在 react_loop 内本地拦截处理（运行时状态机）。
+        // 目录导航：进入下级目录 / 返回上级目录（当前目录随 agent 记忆）。
+        runtime
+            .registry_mut()
+            .register(Box::new(tools::EnterDirTool));
+        runtime
+            .registry_mut()
+            .register(Box::new(tools::GoParentTool));
+        // 代理检查点：后台子代理的上下文快照 + 结果（主/子代理跨回合协调）。
+        runtime
+            .registry_mut()
+            .register(Box::new(tools::CheckpointGetTool));
+        runtime
+            .registry_mut()
+            .register(Box::new(tools::CheckpointListTool));
+        // 后台任务：run_background 启动的独立进程（脚本/项目服务），不是 agent。
+        runtime
+            .registry_mut()
+            .register(Box::new(tools::RunBackgroundTool));
         runtime.registry_mut().register(Box::new(tools::PlanTool));
+        // finish — 显式结束信号；同样在 react_loop 内拦截（提交最终答复并终止）。
+        runtime
+            .registry_mut()
+            .register(Box::new(tools::FinishTool));
         // ask_user — 结构化交互；同样在 react_loop 内本地拦截（卡片推给前端，
         // 本轮立即结束等用户回答）。
         runtime
@@ -137,6 +161,15 @@ impl Harness {
         runtime
             .registry_mut()
             .register(Box::new(tools::SearchContentTool));
+        runtime
+            .registry_mut()
+            .register(Box::new(tools::MathSolveTool));
+        runtime
+            .registry_mut()
+            .register(Box::new(tools::ProjectBriefTool));
+        runtime
+            .registry_mut()
+            .register(Box::new(tools::MathPlotTool));
         runtime
             .registry_mut()
             .register(Box::new(tools::MemoryWriteTool));
@@ -202,8 +235,6 @@ impl Harness {
             Box::new(tools::AutomationDueTool),
             Box::new(tools::AutomationListTool),
             Box::new(tools::UsageStatsTool),
-            Box::new(tools::CreateAgentTool),
-            Box::new(tools::ListAgentsTool),
             Box::new(tools::AcademicLiteratureTool),
             Box::new(tools::AcademicProjectTool),
             Box::new(tools::AcademicManuscriptTool),
@@ -213,10 +244,24 @@ impl Harness {
             runtime.registry_mut().register(tool);
         }
 
+        // v2 orchestration: the lead mints workers, fans out teams and supervises
+        // the background ones. Replaces the v1 delegate_to_agent / create_agent.
+        for tool in [
+            Box::new(tools::SpawnAgentTool) as Box<dyn registry::LocalTool>,
+            Box::new(tools::SpawnTeamTool),
+            Box::new(tools::AgentStatusTool),
+            Box::new(tools::AgentResultTool),
+            Box::new(tools::AgentMessageTool),
+            Box::new(tools::AgentStopTool),
+            Box::new(tools::ListAgentRolesTool),
+        ] {
+            runtime.registry_mut().register(tool);
+        }
+
         let mut orchestrator = orchestrator::Orchestrator::new();
         // Only chat is routable today — identical to the production backend;
         // sub-agents are reached through delegate_to_agent instead.
-        orchestrator.register("chat", &AgentKind::Chat.description());
+        orchestrator.register("core", &AgentKind::Core.description());
 
         let lifecycle = Arc::new(LifecycleManager::new());
         spawn_cleanup_thread(&lifecycle);

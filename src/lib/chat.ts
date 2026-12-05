@@ -19,6 +19,10 @@ export interface ChatSessionRow {
   createdAt: number;
   updatedAt: number;
   lastMessageAt: number | null;
+  /** Bound project folder (empty string = none). */
+  workspaceDir: string;
+  /** 绑定的科研项目 id（空 = 不是科研对话）。 */
+  researchProjectId: string;
 }
 
 /** Provenance entry attached to an assistant message. */
@@ -87,6 +91,59 @@ export interface ChatInteraction {
   options?: InteractionOption[];
   fields?: InteractionField[];
   context?: string;
+  /** options 是否多选（勾选后一次提交多个）。 */
+  multi?: boolean;
+}
+
+/** 运行中 agent 的实时视图（后端 LiveAgentView）。 */
+export interface LiveAgentView {
+  id: string;
+  label: string;
+  role: string;
+  status: string;
+  action: string;
+  step: number;
+  depth: number;
+  plan?: PlanView | null;
+  startedAt: number;
+  /** 上级 agent 的 run id（核心 Agent 为空）。 */
+  parentId?: string;
+  /** 任务书摘要。 */
+  task?: string;
+  /** 面向人的运行状态（「正在检索知识库」）。 */
+  statusText?: string;
+  cancelled?: boolean;
+}
+
+/** 撤销一个运行中的子代理（临时工解雇）。 */
+export function revokeAgent(sessionId: string, agentId: string): Promise<void> {
+  return invoke<void>("chat_agent_revoke", { sessionId, agentId });
+}
+
+/** 该会话里正在运行的 agent（含核心 Agent 与子代理，带各自 DAG 计划）。 */
+export function liveAgents(sessionId: string): Promise<LiveAgentView[]> {
+  return invoke<LiveAgentView[]>("chat_live_agents", { sessionId });
+}
+
+/** DAG 计划节点（后端 PlanNodeView）。 */
+export interface PlanNodeView {
+  id: string;
+  title: string;
+  detail?: string;
+  deps: string[];
+  status: string;
+  note?: string;
+  agent?: string;
+}
+
+/** 一轮任务的计划快照（后端 PlanSnapshot）。 */
+export interface PlanView {
+  version: number;
+  nodes: PlanNodeView[];
+  ready: string[];
+  done: number;
+  total: number;
+  hasCycle?: boolean;
 }
 
 /** 本轮新生成的产物（exports/ 下的文件，与 exports_list 同构）。 */
@@ -105,10 +162,10 @@ export interface LiveChatState {
   sessionId: string;
   question: string;
   answer: string;
-  steps: { step: number; action: string; query: string }[];
+  steps: { step: number; action: string; query: string; input?: string; output?: string; durationMs?: number }[];
   subSteps: { step: number; agent: string; action: string; query: string }[];
   liveAgent?: { name: string; action: string; step: number } | null;
-  plan?: { version: number; steps: { desc: string; status: string; note: string }[] } | null;
+  plan?: PlanView | null;
   startedAt: number;
 }
 
@@ -127,16 +184,27 @@ export interface AgentRunStat {
   usage?: TokenUsage | null;
 }
 
+/** 一次工具/阶段调用（可展开查看输入、输出与耗时）。 */
+export interface StepView {
+  step: number;
+  action: string;
+  query: string;
+  /** 工具输入（参数 JSON，后端已截断）。 */
+  input?: string;
+  /** 工具输出（后端已截断）。 */
+  output?: string;
+  /** 本次调用耗时（毫秒）。 */
+  durationMs?: number;
+  /** 子代理步骤：所属代理名。 */
+  agent?: string;
+}
+
 /** Stream frames emitted during one turn. */
 export type ChatEvent =
-  | { type: "step"; step: number; action: string; query: string }
+  | { type: "step"; step: number; action: string; query: string; input?: string; output?: string; durationMs?: number }
   | { type: "subStep"; step: number; agent: string; action: string; query: string }
   | ({ type: "agentRun" } & AgentRunStat)
-  | {
-      type: "plan";
-      version: number;
-      steps: { desc: string; status: string; note: string }[];
-    }
+  | ({ type: "plan" } & PlanView)
   | { type: "chunk"; content: string }
   /** 思考过程增量（仅思考模型；50ms 合帧，前端直接追加）。 */
   | { type: "reasoning"; content: string }
@@ -162,34 +230,28 @@ export function listSessions(): Promise<ChatSessionRow[]> {
   return invoke<ChatSessionRow[]>("chat_sessions_list");
 }
 
-/** 对话工作模式：普通对话 / 简历制作 / PPT 制作。 */
-export type ChatMode = "chat" | "resume" | "slides";
-
-/** 各模式会话标题的固定后缀（也是历史列表的过滤标记）。 */
-export const MODE_SUFFIX: Record<Exclude<ChatMode, "chat">, string> = {
-  resume: "——简历",
-  slides: "——PPT",
-};
-
-export const CHAT_MODE_STORAGE_KEY = "mb.chat.mode";
-/** 薄入口页跳进聊天时一次性指定模式的 sessionStorage 键。 */
-export const CHAT_MODE_JUMP_KEY = "mb-chat-mode";
-
-/** 规范化不可信的模式值。 */
-export function normalizeChatMode(value: string | null): ChatMode {
-  return value === "resume" || value === "slides" ? value : "chat";
-}
-
-/** 首条消息 → 会话标题前缀（压缩空白、截 24 字）。 */
-export function chatTitlePrefix(question: string): string {
-  const squeezed = question.trim().replace(/\s+/g, " ");
-  if (squeezed === "") return "新对话";
-  return squeezed.length > 24 ? `${squeezed.slice(0, 24)}…` : squeezed;
-}
-
 /** Create a conversation; omit the title for the 新对话 default. */
-export function createSession(title?: string): Promise<ChatSessionRow> {
-  return invoke<ChatSessionRow>("chat_session_create", { title: title ?? null });
+export function createSession(
+  title?: string,
+  workspaceDir?: string | null,
+  researchProjectId?: string | null,
+): Promise<ChatSessionRow> {
+  return invoke<ChatSessionRow>("chat_session_create", {
+    title: title ?? null,
+    workspaceDir: workspaceDir ?? null,
+    researchProjectId: researchProjectId ?? null,
+  });
+}
+
+/** Bind (or clear, with null) the project folder of an existing conversation. */
+export function setSessionWorkspace(
+  sessionId: string,
+  workspaceDir: string | null,
+): Promise<ChatSessionRow> {
+  return invoke<ChatSessionRow>("chat_session_set_workspace", {
+    sessionId,
+    workspaceDir: workspaceDir ?? "",
+  });
 }
 
 /** Rename a conversation; empty titles are rejected backend-side. */
@@ -230,6 +292,10 @@ export async function chatAsk(
   researchProjectId: string | null = null,
   /** true = 重新生成：替换最后一条助手消息，不重复写入用户问题。 */
   regenerate = false,
+  /** 本轮临时指定的模型 id；null = 跟随该提供方的配置。 */
+  model: string | null = null,
+  /** 思考强度 1..4（模型选择器的强度滑块）。 */
+  intensity: number | null = null,
 ): Promise<ChatTurnResult> {
   const channel = new Channel<ChatEvent>();
   channel.onmessage = onEvent;
@@ -237,6 +303,8 @@ export async function chatAsk(
     sessionId,
     question,
     provider,
+    model,
+    intensity,
     skill,
     // 不传图片时显式 null，对应 Rust 侧的 Option<Vec<String>>（None）。
     images: images.length > 0 ? images : null,
@@ -250,6 +318,11 @@ export async function chatAsk(
  * Abort the in-flight generation of one session. Resolves to whether a turn
  * was live; the turn ends gracefully, keeping whatever already streamed.
  */
+/** 手动开启新话题段：后续消息不再自动带入旧话题历史/摘要。返回新段号。 */
+export async function newTopic(sessionId: string): Promise<number> {
+  return invoke<number>("chat_new_topic", { sessionId });
+}
+
 export async function stopChat(sessionId: string): Promise<boolean> {
   return invoke<boolean>("stop_chat", { sessionId });
 }
@@ -280,4 +353,53 @@ export interface SavedSummary {
 /** 上次持久化的会话总结；null = 从未生成过。 */
 export function getSavedSummary(sessionId: string): Promise<SavedSummary | null> {
   return invoke<SavedSummary | null>("chat_summary_get", { sessionId });
+}
+
+/** 本会话修改过的文件（工作区 / 科研项目对话的「已编辑文件」卡片）。 */
+export interface ChatFileEdit {
+  path: string;
+  added: number;
+  removed: number;
+  updatedAt: number;
+}
+
+export function listFileEdits(sessionId: string): Promise<ChatFileEdit[]> {
+  return invoke<ChatFileEdit[]>("chat_file_edits", { sessionId });
+}
+
+/** 工作区当前 git 改动（已跟踪 + 未跟踪），工作区对话的「已编辑文件」用它。 */
+export interface GitFileChange {
+  path: string;
+  added: number;
+  removed: number;
+  status: string;
+}
+
+export function workspaceGitChanges(
+  path: string,
+  sessionId?: string,
+): Promise<GitFileChange[]> {
+  return invoke<GitFileChange[]>("workspace_git_changes", {
+    path,
+    sessionId: sessionId ?? null,
+  });
+}
+
+/** 单文件 diff（会话基线 → 当前工作树）。 */
+export interface WorkspaceFileDiff {
+  old: string;
+  new: string;
+  status: string;
+}
+
+export function workspaceFileDiff(
+  path: string,
+  sessionId: string | undefined,
+  file: string,
+): Promise<WorkspaceFileDiff> {
+  return invoke<WorkspaceFileDiff>("workspace_file_diff", {
+    path,
+    sessionId: sessionId ?? null,
+    file,
+  });
 }

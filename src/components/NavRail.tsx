@@ -9,20 +9,14 @@
 
 import { useState } from "react";
 import {
-  FAVORITES_HASH,
   HOME_HASH,
   IMPORT_HASH,
-  KNOWLEDGE_HASH,
   MINDMAP_HASH,
-  QUIZ_HASH,
   NOTES_HASH,
   RESEARCH_HASH,
-  RESUME_HASH,
-  SETTINGS_API_HASH,
-  SETTINGS_REMOTE_HASH,
+  FILES_HASH,
   SETTINGS_SYSTEM_HASH,
   SKILLS_HASH,
-  SLIDES_HASH,
   navigate,
 } from "../lib/router";
 import type { Route } from "../lib/router";
@@ -50,28 +44,6 @@ function ChatIcon(): React.JSX.Element {
   );
 }
 
-/** Target glyph for the quiz view. */
-function TargetIcon(): React.JSX.Element {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-      <circle cx="12" cy="12" r="8" />
-      <circle cx="12" cy="12" r="4" />
-      <circle cx="12" cy="12" r="0.5" fill="currentColor" />
-    </svg>
-  );
-}
-
-/** Library glyph for the knowledge base view. */
-function LibraryIcon(): React.JSX.Element {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-      <path d="M5 4h4v16H5z" />
-      <path d="M12 4h3l4 15.5" />
-      <path d="M13.6 10.5h4.8" />
-    </svg>
-  );
-}
-
 /** Note-with-pencil glyph for the notes view（与简历 / 文件入库的文档图标区分）。 */
 function NoteIcon(): React.JSX.Element {
   return (
@@ -82,15 +54,6 @@ function NoteIcon(): React.JSX.Element {
       <path d="M8 11h5" />
       <path d="M8 14.5h3.5" />
       <path d="m16.8 13.6 3 3-4.2 4.2-3.4.4.4-3.4z" />
-    </svg>
-  );
-}
-
-/** Star glyph for favorites. */
-function StarIcon(): React.JSX.Element {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-      <path d="m12 4 2.4 4.9 5.4.8-3.9 3.8.9 5.4-4.8-2.5-4.8 2.5.9-5.4L4.2 9.7l5.4-.8z" />
     </svg>
   );
 }
@@ -118,29 +81,6 @@ function GearIcon(): React.JSX.Element {
   );
 }
 
-/** Terminal glyph for the remote-server (SSH) tab. */
-function TerminalIcon(): React.JSX.Element {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-      <rect x="3" y="4.5" width="18" height="15" rx="2" />
-      <path d="m7.5 9.5 3 2.5-3 2.5" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M13 15h4" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-/** Plug glyph for the API/credentials tab. */
-function PlugIcon(): React.JSX.Element {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-      <path d="M9 3v5" />
-      <path d="M15 3v5" />
-      <path d="M6 8h12v3a6 6 0 0 1-6 6 6 6 0 0 1-6-6V8z" />
-      <path d="M12 17v4" />
-    </svg>
-  );
-}
-
 /** Puzzle glyph for the skills manager view. */
 function PuzzleIcon(): React.JSX.Element {
   return (
@@ -150,29 +90,13 @@ function PuzzleIcon(): React.JSX.Element {
   );
 }
 
-/** ID-badge glyph for the resume generator view（区别于笔记 / 文件入库）。 */
-function ResumeIcon(): React.JSX.Element {
+/** Folder glyph for the unified file library. */
+function FolderIcon(): React.JSX.Element {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-      <rect x="3" y="4.5" width="18" height="15" rx="2" />
-      <circle cx="9" cy="10.5" r="2.2" />
-      <path d="M5.8 16.4c.7-1.6 1.9-2.4 3.2-2.4s2.5.8 3.2 2.4" />
-      <path d="M15 9.5h4" />
-      <path d="M15 12.5h4" />
-      <path d="M15 15.5h2.5" />
-    </svg>
-  );
-}
-
-/** Presentation glyph for the slides agent view. */
-function SlidesIcon(): React.JSX.Element {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-      <path d="M3 4h18" />
-      <rect x="4" y="4" width="16" height="11" rx="1" />
-      <path d="M12 15v3" />
-      <path d="M8 21l4-3 4 3" />
-      <path d="M8 9l2.5 2L15 7.5" />
+      <path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h3.2l2 2.2h7.8A2.5 2.5 0 0 1 21 9.7v7.8A2.5 2.5 0 0 1 18.5 20h-13A2.5 2.5 0 0 1 3 17.5z" />
+      <path d="M8 12.5h8" />
+      <path d="M8 15.5h5" />
     </svg>
   );
 }
@@ -214,23 +138,17 @@ interface RailItem {
 /** Primary navigation, rendered top-down. */
 const MAIN_RAIL_ITEMS: ReadonlyArray<RailItem> = [
   { id: "home", label: "对话", hash: HOME_HASH, icon: ChatIcon, active: (r) => r.view === "home" },
-  { id: "quiz", label: "测验", hash: QUIZ_HASH, icon: TargetIcon, active: (r) => r.view === "quiz" || r.view === "quiz-set" },
-  { id: "resume", label: "简历", hash: RESUME_HASH, icon: ResumeIcon, active: (r) => r.view === "resume" },
-  { id: "slides", label: "PPT", hash: SLIDES_HASH, icon: SlidesIcon, active: (r) => r.view === "slides" },
+  { id: "files", label: "文件库", hash: FILES_HASH, icon: FolderIcon, active: (r) => r.view === "files" },
   { id: "notes", label: "笔记", hash: NOTES_HASH, icon: NoteIcon, active: (r) => r.view === "notes" },
   { id: "research", label: "科研", hash: RESEARCH_HASH, icon: FlaskIcon, active: (r) => r.view === "research" },
-  { id: "knowledge", label: "知识库", hash: KNOWLEDGE_HASH, icon: LibraryIcon, active: (r) => r.view === "knowledge" },
   { id: "mindmap", label: "导图", hash: MINDMAP_HASH, icon: MindMapIcon, active: (r) => r.view === "mindmap" || r.view === "mindmap-edit" },
   { id: "import", label: "文件入库", hash: IMPORT_HASH, icon: ImportIcon, active: (r) => r.view === "import" },
-  { id: "favorites", label: "收藏夹", hash: FAVORITES_HASH, icon: StarIcon, active: (r) => r.view === "favorites" },
   { id: "skills", label: "技能", hash: SKILLS_HASH, icon: PuzzleIcon, active: (r) => r.view === "skills" },
 ];
 
 /** Settings entries, pinned to the bottom of the rail. */
 const SETTINGS_RAIL_ITEMS: ReadonlyArray<RailItem> = [
-  { id: "system", label: "系统设置", hash: SETTINGS_SYSTEM_HASH, icon: GearIcon, active: (r) => r.view === "settings" && r.tab === "system" },
-  { id: "api", label: "API 设置", hash: SETTINGS_API_HASH, icon: PlugIcon, active: (r) => r.view === "settings" && r.tab === "api" },
-  { id: "remote", label: "远程服务器", hash: SETTINGS_REMOTE_HASH, icon: TerminalIcon, active: (r) => r.view === "settings" && r.tab === "remote" },
+  { id: "settings", label: "设置", hash: SETTINGS_SYSTEM_HASH, icon: GearIcon, active: (r) => r.view === "settings" },
 ];
 
 function NavRail({ route }: { route: Route }) {
@@ -269,10 +187,6 @@ function NavRail({ route }: { route: Route }) {
       aria-label="主导航"
     >
       <div className="nav-brand">
-        <div className="nav-brand__badge" aria-hidden="true">
-          MB
-        </div>
-        <span className="nav-brand__name">MindBase</span>
         <button
           type="button"
           className="icon-button nav-rail__toggle"

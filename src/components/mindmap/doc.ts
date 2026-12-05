@@ -9,15 +9,6 @@
 
 import type { MindMapDoc } from "../../lib/mindmap";
 
-/** 建新图 / 坏档兜底的默认文档。 */
-export function defaultMindMapDoc(accentId: string, dark: boolean): MindMapDoc {
-  return {
-    root: { data: { text: "中心主题" }, children: [] },
-    layout: "logicalStructure",
-    theme: { config: buildThemeConfig(accentId, dark) },
-  };
-}
-
 /**
  * 解析一份持久化文档 JSON；空串或坏档退回默认文档。
  * layout / theme.config 缺失时按当前应用主题补齐。

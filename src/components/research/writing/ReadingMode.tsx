@@ -6,8 +6,8 @@
  * 当前选中章节若有未保存修改（dirty），正文用传入的 draft 代替已保存内容。
  */
 
+import { confirmWarning } from "../../../lib/confirm";
 import { useEffect, useRef, useState } from "react";
-import { confirm } from "@tauri-apps/plugin-dialog";
 import type { ManuscriptDocument, ManuscriptSection } from "../../../lib/research";
 import { MarkdownContent } from "../../chat/MarkdownContent";
 import { kindLabel, paragraphCount, textLength } from "./shared";
@@ -62,13 +62,13 @@ export default function ReadingMode(props: ReadingModeProps): React.JSX.Element 
 
   function requestClose(): void {
     if (!props.dirty) { props.onClose(); return; }
-    void confirm("有未保存的改动，仍要退出阅读模式吗？（退出后改动仍保留在编辑器中，可稍后保存）", { title: "未保存的改动", kind: "warning" })
+    void confirmWarning("有未保存的改动，仍要退出阅读模式吗？（退出后改动仍保留在编辑器中，可稍后保存）", "未保存的改动")
       .then((ok) => { if (ok) props.onClose(); });
   }
 
   function requestFinish(): void {
     if (!props.dirty) { setEditing(false); return; }
-    void confirm("有未保存的改动，仍要完成编辑吗？（未保存内容会保留在阅读视图，可稍后保存）", { title: "未保存的改动", kind: "warning" })
+    void confirmWarning("有未保存的改动，仍要完成编辑吗？（未保存内容会保留在阅读视图，可稍后保存）", "未保存的改动")
       .then((ok) => { if (ok) setEditing(false); });
   }
 

@@ -1,6 +1,6 @@
-//! Per-session memory window persistence and cascade deletion.
+//! Session cascade deletion (transcript / summaries / findings / background tasks).
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::Connection;
 
 /// Delete one chat session and every memory layer bound to it (plan/
 /// 1.0.10-AgentMemory §8.5): transcript, summaries, summary documents and
@@ -12,9 +12,9 @@ pub(crate) fn delete_session_cascade(conn: &Connection, session_id: &str) -> Res
     for (table, column) in [
         ("chat_messages", "chat_session_id"),
         ("session_summaries", "session_id"),
-        ("session_summary_docs", "session_id"),
         ("session_findings", "session_id"),
-        ("memory_windows", "session_id"),
+        // 后台任务历史按会话隔离：会话删除后记录一并清掉，不留下无主任务。
+        ("background_tasks", "session_id"),
     ] {
         tx.execute(
             &format!("DELETE FROM {table} WHERE {column} = ?1"),
@@ -29,59 +29,6 @@ pub(crate) fn delete_session_cascade(conn: &Connection, session_id: &str) -> Res
     .map_err(|err| format!("failed to delete chat session: {err}"))?;
     tx.commit()
         .map_err(|err| format!("failed to commit delete: {err}"))
-}
-
-/// Max entries in the memory agent's per-session retrieval window.
-pub(crate) const MEMORY_WINDOW_MAX: usize = 30;
-
-/// Load the memory agent's retrieval window for a session (empty when
-/// absent — the window now lives in SQLite and survives restarts).
-pub(crate) fn load_memory_window(
-    conn: &Connection,
-    session_id: &str,
-) -> Result<Vec<crate::agent::agents::SearchWindowEntry>, String> {
-    let stored: Option<String> = conn
-        .query_row(
-            "SELECT entries FROM memory_windows WHERE session_id = ?1",
-            params![session_id],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()
-        .map_err(|err| format!("failed to read memory window: {err}"))?;
-    match stored {
-        Some(payload) => {
-            serde_json::from_str(&payload).map_err(|err| format!("memory window is corrupt: {err}"))
-        }
-        None => Ok(Vec::new()),
-    }
-}
-
-/// Append one entry to the window (LRU-capped) and persist it.
-pub(crate) fn append_memory_window(
-    conn: &Connection,
-    session_id: &str,
-    entry: crate::agent::agents::SearchWindowEntry,
-) -> Result<(), String> {
-    let mut entries = load_memory_window(conn, session_id)?;
-    entries.push(entry);
-    if entries.len() > MEMORY_WINDOW_MAX {
-        let overflow = entries.len() - MEMORY_WINDOW_MAX;
-        entries.drain(0..overflow);
-    }
-    let payload = serde_json::to_string(&entries)
-        .map_err(|err| format!("failed to serialize memory window: {err}"))?;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
-    conn.execute(
-        "INSERT INTO memory_windows(session_id, entries, updated_at) VALUES(?1, ?2, ?3)
-         ON CONFLICT(session_id) DO UPDATE SET entries = excluded.entries,
-         updated_at = excluded.updated_at",
-        params![session_id, payload, now],
-    )
-    .map_err(|err| format!("failed to persist memory window: {err}"))?;
-    Ok(())
 }
 
 #[cfg(test)]
@@ -104,8 +51,8 @@ mod tests {
         for table in [
             "chat_messages",
             "session_summaries",
-            "session_summary_docs",
             "session_findings",
+            "background_tasks",
         ] {
             let sql = match table {
                 "chat_messages" => format!(
@@ -117,13 +64,14 @@ mod tests {
                      VALUES('s1', 'code', 'topic', 'finding', {now})"
                 ),
                 "session_summaries" => format!(
-                    "INSERT INTO {table}(session_id, summary, kept_count, compressed_count, updated_at)
-                     VALUES('s1', 's', 0, 0, {now})"
+                    "INSERT INTO {table}(session_id, summary, kept_count, compressed_count, updated_at, message_count)
+                     VALUES('s1', 's', 0, 0, {now}, 2)"
                 ),
-                _ => format!(
-                    "INSERT INTO {table}(session_id, content, message_count, created_at)
-                     VALUES('s1', 'doc', 1, {now})"
+                "background_tasks" => format!(
+                    "INSERT INTO {table}(task_id, session_id, kind, label, started_at)
+                     VALUES('run-1', 's1', 'background', 'dev server', {now})"
                 ),
+                _ => unreachable!("unexpected table in cascade test: {table}"),
             };
             conn.execute(&sql, [])
                 .unwrap_or_else(|err| panic!("{table}: {err}"));
@@ -135,8 +83,8 @@ mod tests {
             "chat_sessions",
             "chat_messages",
             "session_summaries",
-            "session_summary_docs",
             "session_findings",
+            "background_tasks",
         ] {
             let count: i64 = conn
                 .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
