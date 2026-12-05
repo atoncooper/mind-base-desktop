@@ -287,7 +287,7 @@ mod tests {
     use crate::agent::harness::registry::{LocalTool, ToolSpec};
     use serde_json::json;
     use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::Arc;
+    use std::sync::{Arc, Condvar};
 
     struct ScriptedTool {
         spec: ToolSpec,
@@ -323,6 +323,49 @@ mod tests {
             fail,
             sleep_ms,
             calls: AtomicU32::new(0),
+        })
+    }
+
+    /// 两线程会合点：两个工具必须同时在跑才能各自返回 —— 用会合而不是睡眠
+    /// 时长来验证并发，避免 CI 调度抖动导致假失败。
+    struct RendezvousTool {
+        spec: ToolSpec,
+        state: Arc<(Mutex<usize>, Condvar)>,
+    }
+
+    impl LocalTool for RendezvousTool {
+        fn spec(&self) -> &ToolSpec {
+            &self.spec
+        }
+        fn execute(&self, _ctx: &ToolContext, _arguments: &str) -> Result<ToolOutput, String> {
+            let (lock, ready) = &*self.state;
+            let mut arrived = lock.lock().expect("rendezvous lock");
+            *arrived += 1;
+            if *arrived >= 2 {
+                ready.notify_all();
+            }
+            let (guard, waited) = ready
+                .wait_timeout(arrived, Duration::from_secs(2))
+                .expect("rendezvous wait");
+            if *guard >= 2 {
+                Ok(ToolOutput::text("overlap"))
+            } else {
+                Err(format!("serialized (waited {waited:?})"))
+            }
+        }
+    }
+
+    fn rendezvous(
+        name: &'static str,
+        state: &Arc<(Mutex<usize>, Condvar)>,
+    ) -> Box<RendezvousTool> {
+        Box::new(RendezvousTool {
+            spec: ToolSpec {
+                name,
+                description: name.into(),
+                parameters: json!({}),
+            },
+            state: Arc::clone(state),
         })
     }
 
@@ -419,26 +462,27 @@ mod tests {
     }
 
     #[test]
-    fn concurrent_execution_overlaps_sleeps() {
-        let mut runtime = AgentRuntime::new();
+    fn concurrent_execution_runs_calls_in_parallel() {
+        let mut runtime = AgentRuntime::with_tool_timeout(Duration::from_secs(5));
+        let state = Arc::new((Mutex::new(0usize), Condvar::new()));
         runtime
             .registry_mut()
-            .register(scripted("slow_a", false, 120));
+            .register(rendezvous("rendezvous_a", &state));
         runtime
             .registry_mut()
-            .register(scripted("slow_b", false, 120));
+            .register(rendezvous("rendezvous_b", &state));
 
         let db = memory_db();
         let ctx = test_ctx(&db);
-        let started = Instant::now();
-        let executed = runtime.execute(&ctx, &[call("slow_a"), call("slow_b")]);
+        let executed = runtime.execute(&ctx, &[call("rendezvous_a"), call("rendezvous_b")]);
         assert_eq!(executed.len(), 2);
-        // Two 120 ms sleeps run concurrently → well under their serial sum.
-        assert!(
-            started.elapsed() < std::time::Duration::from_millis(260),
-            "calls must overlap: {:?}",
-            started.elapsed()
-        );
+        for row in &executed {
+            assert_eq!(
+                row.outcome.as_ref().unwrap().content,
+                "overlap",
+                "calls must run concurrently"
+            );
+        }
     }
 
     #[test]

@@ -71,7 +71,10 @@ fn canonicalize_with_missing_tail(path: &Path) -> Result<PathBuf, String> {
 const PATH_ESCAPE_MESSAGE: &str = "路径越界：只能访问应用数据目录内的文件";
 
 /// `exports/`（或 `exports\\`）前缀 → 文件库根下的相对路径。
-fn strip_exports_prefix(raw: &str) -> Option<&str> {
+///
+/// 返回值统一用 `/` 作为分隔符：Windows 风格的反斜杠在 macOS / Linux 上
+/// 也要能落到同样的子目录，而不是变成文件名的一部分。
+fn strip_exports_prefix(raw: &str) -> Option<String> {
     let rest = raw
         .strip_prefix("exports/")
         .or_else(|| raw.strip_prefix("exports\\"))?;
@@ -79,7 +82,7 @@ fn strip_exports_prefix(raw: &str) -> Option<&str> {
     if rest.is_empty() {
         None
     } else {
-        Some(rest)
+        Some(rest.replace('\\', "/"))
     }
 }
 
@@ -102,7 +105,7 @@ pub(super) fn resolve_agent_path_in(
     } else if let Some(rest) = strip_exports_prefix(raw) {
         let library_root = data_dir.join("exports");
         (
-            lexical_normalize(&library_root.join(rest)),
+            lexical_normalize(&library_root.join(&rest)),
             library_root,
         )
     } else {
@@ -164,7 +167,7 @@ fn resolve_agent_path(ctx: &ToolContext, raw: &str) -> Result<PathBuf, String> {
         return Err("path 不能为空".to_string());
     }
     if let Some(rest) = strip_exports_prefix(raw) {
-        return resolve_under(&data_dir, &data_dir.join("exports"), rest, &data_dir);
+        return resolve_under(&data_dir, &data_dir.join("exports"), &rest, &data_dir);
     }
     if Path::new(raw).is_absolute() {
         return match ctx.workspace.as_deref() {
@@ -675,7 +678,7 @@ mod workspace_mode_tests {
         let project = temp("project2");
         // strip + resolve_under mirror what resolve_agent_path does for exports/.
         let rest = strip_exports_prefix("exports/report.md").expect("prefix");
-        let target = resolve_under(&data, &data.join("exports"), rest, &data).expect("library");
+        let target = resolve_under(&data, &data.join("exports"), &rest, &data).expect("library");
         assert_eq!(target, data.join("exports").join("report.md"));
         // Traversal out of the library root is refused at the resolve_under layer.
         assert!(resolve_under(&data, &data.join("exports"), "../x.md", &data).is_err());
