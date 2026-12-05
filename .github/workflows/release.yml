@@ -23,7 +23,7 @@ jobs:
         include:
           - os: windows-latest
             platform: windows
-          - os: macos-14
+          - os: macos-15
             platform: macos
     runs-on: ${{ matrix.os }}
     steps:
