@@ -118,7 +118,28 @@ export async function listProviderCatalog(): Promise<ProviderCatalogEntry[]> {
   return invoke<ProviderCatalogEntry[]>("provider_catalog");
 }
 
-/** Ask one configured provider for its advertised model list (GET /models). */
-export async function listProviderModels(provider: string): Promise<string[]> {
-  return invoke<string[]>("list_provider_models", { provider });
+/** 分页模型列表（后端缓存完整清单，这里只取一段）。 */
+export interface ProviderModelsPage {
+  models: string[];
+  total: number;
+  offset: number;
+  limit: number;
+  hasMore: boolean;
+  cached: boolean;
+}
+
+export function providerModelsPage(
+  provider: string,
+  offset: number,
+  limit: number,
+  query = "",
+  refresh = false,
+): Promise<ProviderModelsPage> {
+  return invoke<ProviderModelsPage>("provider_models_page", {
+    provider,
+    offset,
+    limit,
+    query,
+    refresh,
+  });
 }

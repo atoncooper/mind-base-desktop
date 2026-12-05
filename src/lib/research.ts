@@ -485,15 +485,6 @@ export function listResearchAdvice(projectId: string, limit = 5): Promise<Resear
   return invoke<ResearchAdvice[]>("research_advice_list", { projectId, limit });
 }
 
-/** 写入某阶段 gate_json（关键任务勾选等 UI 状态），返回最新项目详情。 */
-export function setResearchStageGate(
-  projectId: string,
-  stage: string,
-  gateJson: string,
-): Promise<ProjectDetail> {
-  return invoke<ProjectDetail>("research_stage_gate_set", { projectId, stage, gateJson });
-}
-
 /** AI 推荐的投稿期刊 / 会议候选。 */
 export interface VenueSuggestion {
   /** 期刊 / 会议名（采纳后写入项目 targetVenue）。 */
@@ -607,8 +598,6 @@ export const DEFAULT_MANUSCRIPT_SECTIONS = [
   "6 结论",
   "参考文献",
 ] as const;
-
-export type ManuscriptSectionName = (typeof DEFAULT_MANUSCRIPT_SECTIONS)[number];
 
 /** 写作文档类型：开题报告 / 研究计划 / 初稿 / 修改稿 / 投稿信 / 自定义。 */
 export type ManuscriptDocumentKind = "proposal" | "plan" | "draft" | "revision" | "cover_letter" | "custom";

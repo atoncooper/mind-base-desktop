@@ -1,7 +1,7 @@
 {
   "name": "mind-base-desktop",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -23,8 +23,8 @@
     "docx-preview": "^0.4.1",
     "katex": "^0.19.1",
     "lxgw-wenkai-screen-webfont": "^1.7.0",
+    "mermaid": "^12.4.1",
     "prismjs": "^1.30.0",
-    "qrcode": "^1.5.4",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-markdown": "^10.1.0",
@@ -32,13 +32,14 @@
     "remark-breaks": "^4.0.0",
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
-    "simple-mind-map": "^0.14.0-fix.3"
+    "simple-mind-map": "^0.14.0-fix.3",
+    "three": "^0.187.0"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2",
-    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
+    "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "^6.0.2",
     "sharp": "^0.35.4",
     "typescript": "~6.0.3",

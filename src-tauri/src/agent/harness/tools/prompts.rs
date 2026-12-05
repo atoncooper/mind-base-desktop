@@ -26,7 +26,7 @@ impl LocalTool for LoadPromptTool {
             .data_dir
             .lock()
             .map_err(|err| format!("failed to acquire data dir lock: {err}"))?;
-        crate::agent::prompts::read_prompt_body(&dir, ctx.agent, &name).map(ToolOutput::text)
+        crate::agent::prompts::read_prompt_body(&dir, &ctx.agent_dir, &name).map(ToolOutput::text)
     }
 }
 

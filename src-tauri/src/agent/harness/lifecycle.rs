@@ -85,7 +85,9 @@ impl CircuitBreaker {
 pub(crate) struct SessionEntry {
     pub last_active: Instant,
     pub lock: Arc<Mutex<()>>,
-    /// Per-agent consecutive delegate failure counts (chat-side short-circuit).
+    /// Per-agent consecutive delegate failure counts (v1 delegation ladder —
+    /// kept for the health snapshot; v2 spawns do not use it).
+    #[allow(dead_code)]
     pub delegate_failures: HashMap<String, u32>,
 }
 
@@ -165,6 +167,7 @@ impl LifecycleManager {
 
     /// Delegate short-circuit counter for `(session, agent)`; returns the new
     /// consecutive-failure count after recording one failure.
+    #[allow(dead_code)]
     pub(crate) fn bump_delegate_failure(&self, session_id: &str, agent_name: &str) -> u32 {
         let mut inner = self.inner.lock().expect("lifecycle mutex poisoned");
         let session = inner.sessions.entry(session_id.to_string()).or_default();
@@ -176,6 +179,7 @@ impl LifecycleManager {
         *count
     }
 
+    #[allow(dead_code)]
     pub(crate) fn reset_delegate_failures(&self, session_id: &str, agent_name: &str) {
         let mut inner = self.inner.lock().expect("lifecycle mutex poisoned");
         if let Some(session) = inner.sessions.get_mut(session_id) {
@@ -281,13 +285,13 @@ mod tests {
     fn session_lifecycle_tracks_locks_and_expiry() {
         let manager = LifecycleManager::new();
         {
-            let gate = manager.enter("chat", "s1");
+            let gate = manager.enter("core", "s1");
             assert!(!gate.breaker_tripped);
         }
 
         // The turn lock is stable across enters for the same session…
         let first_ptr = { manager.enter("memory", "s1").session_lock.clone() };
-        let second_ptr = manager.enter("chat", "s1").session_lock.clone();
+        let second_ptr = manager.enter("core", "s1").session_lock.clone();
         assert!(Arc::ptr_eq(&first_ptr, &second_ptr));
 
         assert_eq!(manager.active_sessions(), 1);

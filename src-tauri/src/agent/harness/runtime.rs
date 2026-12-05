@@ -50,6 +50,8 @@ pub(crate) struct ExecutedCall {
     /// Always `Ok` — execution errors are already degraded into
     /// `工具执行失败: …` text results by the isolation layer.
     pub outcome: Result<ToolOutput, String>,
+    /// 本次工具执行耗时（毫秒，运行时实测）。
+    pub duration_ms: f64,
 }
 
 /// Parse the timeout override; invalid / zero values fall back to the default.
@@ -245,6 +247,7 @@ impl AgentRuntime {
                 ExecutedCall {
                     call: call.clone(),
                     outcome: Ok(isolated),
+                    duration_ms,
                 }
             })
             .collect()
@@ -353,8 +356,14 @@ mod tests {
             embed_client: None,
             chat_client: None,
             session_id: "s".to_string(),
-            agent: crate::agent::agents::AgentKind::Chat,
-            delegate: None,
+            agent: crate::agent::agents::AgentKind::Core,
+            agent_label: "lead".to_string(),
+            run_id: "lead".to_string(),
+            agent_dir: "lead".to_string(),
+            spawn: None,
+            spawn_depth: 0,
+            intensity: 0.0,
+            workspace: None,
         }
     }
 

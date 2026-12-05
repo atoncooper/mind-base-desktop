@@ -3,8 +3,9 @@
 //! 所有 ssh_hosts_* 与 ssh_host_* 命令集中在这里；展示组件只通过本控制器
 //! 返回的状态与回调工作。
 
+import { confirmDelete, confirmWarning } from "../../../lib/confirm";
 import { useEffect, useState } from "react";
-import { confirm, open } from "@tauri-apps/plugin-dialog";
+import { open } from "@tauri-apps/plugin-dialog";
 import {
   forgetSshHostFingerprint,
   listSshHosts,
@@ -240,10 +241,7 @@ export function useHosts(options: UseHostsOptions): HostsController {
   async function handleDelete(): Promise<boolean> {
     const host = selectedHost;
     if (host === null || hosts.status !== "ok" || busy) return false;
-    const confirmed = await confirm("删除会话「" + host.name + "」？其保存的凭据会一并移除。", {
-      title: "删除远程会话",
-      kind: "warning",
-    });
+    const confirmed = await confirmDelete("删除会话「" + host.name + "」？其保存的凭据会一并移除。", "删除远程会话");
     if (!confirmed) return false;
     const session = getSession();
     if (session !== null && session.hostName === host.name) await disconnect();
@@ -324,10 +322,7 @@ export function useHosts(options: UseHostsOptions): HostsController {
   async function handleForgetFingerprint(): Promise<void> {
     const host = selectedHost;
     if (host === null || resettingFingerprint) return;
-    const confirmed = await confirm(
-      "重置「" + host.name + "」已固定的服务器指纹？下次连接会重新记录并信任实际指纹。",
-      { title: "重置主机指纹", kind: "warning" },
-    );
+    const confirmed = await confirmWarning("重置「" + host.name + "」已固定的服务器指纹？下次连接会重新记录并信任实际指纹。", "重置主机指纹");
     if (!confirmed) return;
     setResettingFingerprint(true);
     setFingerprintFeedback(null);
@@ -402,10 +397,7 @@ export function useHosts(options: UseHostsOptions): HostsController {
 
   async function handleResetHostFingerprint(host: SshHostConfig): Promise<void> {
     if (hostFingerprintBusy !== null) return;
-    const confirmed = await confirm(
-      "重置「" + host.name + "」已固定的服务器指纹？下次连接会重新记录并信任实际指纹。",
-      { title: "重置主机指纹", kind: "warning" },
-    );
+    const confirmed = await confirmWarning("重置「" + host.name + "」已固定的服务器指纹？下次连接会重新记录并信任实际指纹。", "重置主机指纹");
     if (!confirmed) return;
     setHostFingerprintBusy(host.name);
     setHostFingerprintFeedback(null);

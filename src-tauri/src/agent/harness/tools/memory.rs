@@ -39,18 +39,20 @@ pub(crate) fn record_session_finding(
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs() as i64;
+    let epoch = crate::repositories::chat::sessions::context_epoch_conn(conn, session_id)
+        .unwrap_or(0);
     conn.execute(
-        "INSERT INTO session_findings(session_id, agent, topic, finding, sources, created_at)
-         VALUES(?1, ?2, ?3, ?4, '[]', ?5)",
-        rusqlite::params![session_id, agent, topic, finding, now],
+        "INSERT INTO session_findings(session_id, epoch, agent, topic, finding, sources, created_at)
+         VALUES(?1, ?2, ?3, ?4, ?5, '[]', ?6)",
+        rusqlite::params![session_id, epoch, agent, topic, finding, now],
     )
     .map_err(|err| format!("failed to insert finding: {err}"))?;
     conn.execute(
-        "DELETE FROM session_findings WHERE session_id = ?1 AND id NOT IN (
-             SELECT id FROM session_findings WHERE session_id = ?1
+        "DELETE FROM session_findings WHERE session_id = ?1 AND epoch = ?3 AND id NOT IN (
+             SELECT id FROM session_findings WHERE session_id = ?1 AND epoch = ?3
              ORDER BY created_at DESC, id DESC LIMIT ?2
          )",
-        rusqlite::params![session_id, FINDINGS_MAX],
+        rusqlite::params![session_id, FINDINGS_MAX, epoch],
     )
     .map_err(|err| format!("failed to evict findings: {err}"))?;
     Ok(())
@@ -75,15 +77,19 @@ pub(crate) fn deposit_session_finding(
 }
 
 /// Render the newest findings for one session, newest first.
-fn list_session_findings(conn: &Connection, session_id: &str) -> Result<Vec<String>, String> {
+fn list_session_findings(
+    conn: &Connection,
+    session_id: &str,
+    epoch: i64,
+) -> Result<Vec<String>, String> {
     let mut statement = conn
         .prepare(
             "SELECT agent, topic, finding FROM session_findings
-             WHERE session_id = ?1 ORDER BY created_at DESC, id DESC LIMIT ?2",
+             WHERE session_id = ?1 AND epoch = ?3 ORDER BY created_at DESC, id DESC LIMIT ?2",
         )
         .map_err(|err| format!("failed to read findings: {err}"))?;
     let rows = statement
-        .query_map(rusqlite::params![session_id, FINDINGS_MAX], |row| {
+        .query_map(rusqlite::params![session_id, FINDINGS_MAX, epoch], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -109,7 +115,8 @@ impl LocalTool for GetSessionFindingsTool {
 
     fn execute(&self, ctx: &ToolContext, _arguments: &str) -> Result<ToolOutput, String> {
         let conn = ctx.db.conn.lock().map_err(lock_err)?;
-        let lines = list_session_findings(&conn, &ctx.session_id)?;
+        let epoch = crate::repositories::chat::sessions::context_epoch_conn(&conn, &ctx.session_id)?;
+        let lines = list_session_findings(&conn, &ctx.session_id, epoch)?;
         if lines.is_empty() {
             return Ok(ToolOutput::text(
                 "【会话黑板】暂无已沉淀的发现。".to_string(),
@@ -296,7 +303,7 @@ mod tests {
         // Another session must be untouched by s1's LRU window.
         record_session_finding(&conn, "s2", "note", "other", "finding").expect("record");
 
-        let lines = list_session_findings(&conn, "s1").expect("list");
+        let lines = list_session_findings(&conn, "s1", 0).expect("list");
         assert_eq!(lines.len(), FINDINGS_MAX);
         assert!(lines[0].contains("topic24"), "newest first: {}", lines[0]);
         assert!(lines[FINDINGS_MAX - 1].contains("topic5"), "oldest kept");
@@ -304,7 +311,7 @@ mod tests {
         assert!(!joined.contains("topic0"), "oldest evicted");
         assert!(!joined.contains("other"), "sessions are isolated");
 
-        let other = list_session_findings(&conn, "s2").expect("list s2");
+        let other = list_session_findings(&conn, "s2", 0).expect("list s2");
         assert_eq!(other.len(), 1);
         assert!(other[0].contains("[note]"));
     }
@@ -315,7 +322,7 @@ mod tests {
         let long_topic = "长".repeat(300);
         let long_finding = "细".repeat(2000);
         record_session_finding(&conn, "s", "code", &long_topic, &long_finding).expect("record");
-        let lines = list_session_findings(&conn, "s").expect("list");
+        let lines = list_session_findings(&conn, "s", 0).expect("list");
         assert!(lines[0].contains(&"长".repeat(FINDING_TOPIC_CHARS)));
         assert!(lines[0].contains(&"细".repeat(FINDING_CHARS)));
         assert!(!lines[0].contains(&"细".repeat(FINDING_CHARS + 1)));

@@ -1,8 +1,12 @@
-//! Long-lived agent tasks (plan/1.0.10-AgentMemory §6): agents that run in
-//! the background, own a budget, accept injected messages at ReAct step
-//! boundaries (trap semantics), and deposit their outcome onto the session
-//! blackboard. The main agent spawns/steers/stops them; they never talk to
-//! each other directly.
+//! Long-lived agent tasks (v2): every background agent the lead spawns lands
+//! here. Agents that run detached own a budget, accept injected messages at
+//! ReAct step boundaries (trap semantics), and deposit their outcome onto the
+//! session blackboard. The lead spawns/steers/stops them; workers never talk
+//! to each other directly.
+//!
+//! v1 exposed these as user-created tasks (`agent_task_spawn` from a modal).
+//! v2 makes them agent-created: only `spawn_agent(background=true)` starts one;
+//! the UI is a read-only board.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -13,7 +17,16 @@ use serde::Serialize;
 use tauri::Manager;
 
 use crate::agent::agents::AgentKind;
+use crate::agent::profile::AgentProfile;
 use crate::infra::db::Db;
+
+/// The session's bound project folder (None when unbound / unreadable).
+fn session_workspace(handle: &tauri::AppHandle, session_id: &str) -> Option<std::path::PathBuf> {
+    let db = handle.state::<Db>();
+    let conn = db.conn.lock().ok()?;
+    crate::agent::core::workspace_of_conn(&conn, session_id)
+}
+
 
 /// Hard caps a task runs under — the LLM decides *when* to stop, the runtime
 /// enforces *that* it stops (belt and braces).
@@ -56,7 +69,7 @@ impl TaskStatus {
 }
 
 struct TaskEntry {
-    agent: AgentKind,
+    profile: AgentProfile,
     description: String,
     /// Blackboard / transcript the outcome deposits into.
     session_id: String,
@@ -86,6 +99,7 @@ fn registry() -> &'static Mutex<HashMap<String, TaskEntry>> {
 #[serde(rename_all = "camelCase")]
 pub struct TaskView {
     pub task_id: String,
+    /// Role name of the spawned agent (v1: the specialist kind).
     pub agent: String,
     pub description: String,
     pub session_id: String,
@@ -115,6 +129,7 @@ fn finalize(
     usage: Option<crate::llm::client::TokenUsage>,
 ) {
     let mut registry = registry().lock().expect("task registry poisoned");
+    let session = registry.get(task_id).map(|entry| entry.session_id.clone());
     if let Some(entry) = registry.get_mut(task_id) {
         entry.status = status;
         entry.result = result;
@@ -122,13 +137,19 @@ fn finalize(
         entry.steps_done = steps_done;
         entry.usage = usage;
     }
+    if let Some(session) = session {
+        let ok = matches!(status, TaskStatus::Done);
+        crate::agent::harness::live_agents::finish(&session, task_id, ok);
+    }
+    // 任务结束（完成 / 失败 / 取消）即从运行时面板移除。
+    crate::agent::harness::runtime_units::finish(task_id);
 }
 
-/// Spawn one background agent task. Returns the task id immediately; the
-/// outcome lands on the session blackboard and in `agent_task_get`.
-pub(crate) fn spawn_task(
+/// Spawn one background agent. Returns the task id immediately; the outcome
+/// lands on the session blackboard and in `agent_task_get`.
+pub(crate) fn spawn_profile_task(
     app: tauri::AppHandle,
-    agent: AgentKind,
+    profile: AgentProfile,
     description: String,
     session_id: String,
     budget: TaskBudget,
@@ -143,9 +164,11 @@ pub(crate) fn spawn_task(
             .ok_or_else(|| "未配置任何对话模型，请先在「API 设置」中填写提供方密钥".to_string())?;
     }
 
-    let task_id = format!("task-{}", &crate::infra::db::local_id()[..8]);
+    let task_id = format!("agent-{}", &crate::infra::db::local_id()[..8]);
+    // 登记用的展示名（profile 随后被 move 进 TaskEntry）。
+    let unit_label = format!("{} · {}", profile.name, description);
     let entry = TaskEntry {
-        agent,
+        profile,
         description: description.clone(),
         session_id: session_id.clone(),
         status: TaskStatus::Running,
@@ -160,10 +183,22 @@ pub(crate) fn spawn_task(
         budget,
         usage: None,
     };
+    crate::agent::harness::live_agents::start(
+        &session_id,
+        &task_id,
+        &entry.profile.name,
+        "worker",
+        entry.profile.depth,
+        &crate::agent::harness::live_agents::current_id().unwrap_or_default(),
+        &description,
+    );
     registry()
         .lock()
         .expect("task registry poisoned")
         .insert(task_id.clone(), entry);
+    // 注意：后台 Agent 属于「团队」，不再登记为「后台任务」进程单元。
+    // 「后台任务」只放 run_background 启动的进程（脚本 / 项目服务）。
+    let _ = unit_label;
 
     let runner_task_id = task_id.clone();
     let runner_session = session_id;
@@ -187,13 +222,13 @@ fn run_task(
     description: String,
     budget: TaskBudget,
 ) {
-    let (agent, cancel, mailbox, plan_slot, tool_counter) = {
+    let (profile, cancel, mailbox, plan_slot, tool_counter) = {
         let registry = registry().lock().expect("task registry poisoned");
         let Some(entry) = registry.get(&task_id) else {
             return;
         };
         (
-            entry.agent,
+            entry.profile.clone(),
             entry.cancel.clone(),
             entry.mailbox.clone(),
             entry.plan.clone(),
@@ -214,6 +249,18 @@ fn run_task(
                 crate::llm::embeddings::embed_client_from_conn_opt(&conn)?,
             )
         };
+        let spawn = if profile.can_spawn() {
+            Some(crate::agent::harness::spawn_channel(
+                handle.clone(),
+                chat_client.clone(),
+                embed_client.clone(),
+                session_id.clone(),
+                profile.depth,
+                Arc::new(|_role: &str, _step: u32, _action: &str, _detail: &str| {}),
+            ))
+        } else {
+            None
+        };
         // Owned context: each tool call runs on its own thread (hard timeout),
         // so nothing may borrow this task's locals.
         let ctx = crate::agent::harness::ToolContext {
@@ -221,26 +268,38 @@ fn run_task(
             embed_client: embed_client.clone().map(Arc::new),
             chat_client: Some(Arc::new(chat_client.clone())),
             session_id: session_id.clone(),
-            agent,
-            delegate: None,
+            agent: AgentKind::Core,
+            agent_label: profile.name.clone(),
+            run_id: task_id.clone(),
+            agent_dir: "worker".to_string(),
+            intensity: 2.0,
+            spawn,
+            spawn_depth: profile.depth,
+            workspace: session_workspace(&handle, &session_id),
         };
 
         // Budget enforcement lives in the probes: a crossed budget flips the
         // cancel latch and the loop wraps up with a forced final answer.
         let started = Instant::now();
-        let deadline = Duration::from_secs(budget.deadline_secs);
+        // deadline_secs = 0 表示不限时长（长任务）；其余按秒数截止。
+        let deadline = (budget.deadline_secs > 0).then(|| Duration::from_secs(budget.deadline_secs));
         let counter = tool_counter.clone();
         let should_stop = move || {
             cancel.load(Ordering::Relaxed)
                 || counter.load(Ordering::Relaxed) > budget.max_tool_calls
-                || started.elapsed() > deadline
+                || deadline.is_some_and(|limit| started.elapsed() > limit)
         };
         let counter_for_step = tool_counter.clone();
-        let mut on_step = |_step_no: u32, _action: &str, _query: &str| {
+        let mut on_step = |info: crate::agent::harness::StepInfo<'_>| {
+            let (_step_no, _action, _query) = (info.step, info.action, info.query);
+            crate::agent::harness::live_agents::set_step(&session_id, &task_id, _step_no, _action);
             counter_for_step.fetch_add(1, Ordering::Relaxed);
         };
         let plan_slot_for_cb = plan_slot.clone();
+        let plan_session = session_id.clone();
+        let plan_task = task_id.clone();
         let on_plan = move |snapshot: &crate::agent::harness::PlanSnapshot| {
+            crate::agent::harness::live_agents::set_plan(&plan_session, &plan_task, snapshot);
             *plan_slot_for_cb.lock().expect("plan slot poisoned") = Some(snapshot.clone());
         };
         let mut noop_delta = |_: &str| {};
@@ -265,11 +324,11 @@ fn run_task(
         crate::agent::harness::react_loop(
             &chat_client,
             &ctx,
-            agent,
+            AgentKind::Core,
+            Some(&profile),
             &[],
             &description,
-            1,
-            None,
+            profile.depth,
             &mut callbacks,
         )
     })();
@@ -298,7 +357,7 @@ fn run_task(
                     if let Err(err) = crate::agent::harness::tools::record_session_finding(
                         &conn,
                         &session_id,
-                        agent.name(),
+                        &profile.name,
                         &description,
                         &answer,
                     ) {
@@ -313,7 +372,7 @@ fn run_task(
                     let root = dir.join("conversations").join(&session_id);
                     let _ = crate::infra::store::append_turn(
                         &root,
-                        agent.name(),
+                        &profile.name,
                         "task",
                         &description,
                         &answer,
@@ -321,9 +380,35 @@ fn run_task(
                     );
                 }
             }
+            {
+                let db = handle.state::<Db>();
+                crate::repositories::checkpoint::finish(
+                    &db,
+                    &task_id,
+                    &answer,
+                    status.as_str(),
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|duration| duration.as_secs() as i64)
+                        .unwrap_or(0),
+                );
+            }
             finalize(&task_id, status, Some(answer), None, steps_done, usage);
         }
         Err(error) => {
+            {
+                let db = handle.state::<Db>();
+                crate::repositories::checkpoint::finish(
+                    &db,
+                    &task_id,
+                    &error,
+                    "failed",
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|duration| duration.as_secs() as i64)
+                        .unwrap_or(0),
+                );
+            }
             finalize(
                 &task_id,
                 TaskStatus::Failed,
@@ -340,7 +425,7 @@ fn run_task(
                     &root,
                     &session_id,
                     0,
-                    agent.name(),
+                    &profile.name,
                     "runtime",
                     &error,
                     &error,
@@ -389,10 +474,32 @@ pub(crate) fn stop_task(task_id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Tool-facing aliases: same registry, shorter names inside the harness.
+pub(crate) fn inject(task_id: &str, message: &str) -> Result<(), String> {
+    inject_task_message(task_id, message)
+}
+
+pub(crate) fn stop(task_id: &str) -> Result<(), String> {
+    stop_task(task_id)
+}
+
+pub(crate) fn view(task_id: &str) -> Result<Option<TaskView>, String> {
+    let registry = registry().lock().expect("task registry poisoned");
+    Ok(registry.get(task_id).map(|entry| view_map(entry, task_id)))
+}
+
+pub(crate) fn list_views() -> Vec<TaskView> {
+    let registry = registry().lock().expect("task registry poisoned");
+    registry
+        .iter()
+        .map(|(task_id, entry)| view_map(entry, task_id))
+        .collect()
+}
+
 fn view_map(entry: &TaskEntry, task_id: &str) -> TaskView {
     TaskView {
         task_id: task_id.to_string(),
-        agent: entry.agent.name().to_string(),
+        agent: entry.profile.name.clone(),
         description: entry.description.clone(),
         session_id: entry.session_id.clone(),
         status: entry.status.as_str().to_string(),
@@ -410,47 +517,8 @@ fn view_map(entry: &TaskEntry, task_id: &str) -> TaskView {
 }
 
 // ---------------------------------------------------------------------------
-// Tauri commands
+// Tauri commands (read-only board: spawning is agent-driven in v2)
 // ---------------------------------------------------------------------------
-
-fn parse_agent(name: &str) -> Result<AgentKind, String> {
-    match name.trim() {
-        "chat" => Ok(AgentKind::Chat),
-        "memory" => Ok(AgentKind::Memory),
-        "note" => Ok(AgentKind::Note),
-        "code" => Ok(AgentKind::Code),
-        "search" => Ok(AgentKind::Search),
-        "academic" => Ok(AgentKind::Academic),
-        "research" => Ok(AgentKind::Research),
-        other => Err(format!("未知 agent：{other}")),
-    }
-}
-
-#[tauri::command]
-pub fn agent_task_spawn(
-    app: tauri::AppHandle,
-    agent: String,
-    task: String,
-    session_id: String,
-    max_steps: Option<u32>,
-    deadline_secs: Option<u64>,
-    max_tool_calls: Option<u32>,
-) -> Result<String, String> {
-    let kind = parse_agent(&agent)?;
-    let default = TaskBudget::default();
-    let budget = TaskBudget {
-        max_steps: max_steps.map(|n| n as usize).unwrap_or(default.max_steps),
-        deadline_secs: deadline_secs.unwrap_or(default.deadline_secs),
-        max_tool_calls: max_tool_calls.unwrap_or(default.max_tool_calls),
-    };
-    spawn_task(
-        app,
-        kind,
-        task.trim().to_string(),
-        session_id.trim().to_string(),
-        budget,
-    )
-}
 
 #[tauri::command]
 pub fn agent_task_inject(task_id: String, message: String) -> Result<(), String> {
@@ -464,17 +532,10 @@ pub fn agent_task_stop(task_id: String) -> Result<(), String> {
 
 #[tauri::command]
 pub fn agent_task_get(task_id: String) -> Result<Option<TaskView>, String> {
-    let registry = registry().lock().expect("task registry poisoned");
-    Ok(registry
-        .get(&task_id)
-        .map(|entry| view_map(entry, &task_id)))
+    view(&task_id)
 }
 
 #[tauri::command]
 pub fn agent_task_list() -> Result<Vec<TaskView>, String> {
-    let registry = registry().lock().expect("task registry poisoned");
-    Ok(registry
-        .iter()
-        .map(|(task_id, entry)| view_map(entry, task_id))
-        .collect())
+    Ok(list_views())
 }

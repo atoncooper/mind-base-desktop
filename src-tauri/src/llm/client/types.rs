@@ -165,7 +165,7 @@ pub(crate) fn chat_client_from_conn(conn: &Connection) -> Result<Option<ChatClie
     let preferred = crate::infra::config::load(conn)?.default_chat_provider;
     if let Some(provider) = preferred.as_deref() {
         if ai_providers::is_chat(provider) && chat_provider_configured(conn, provider)? {
-            return Ok(Some(chat_client_for(conn, provider)?));
+            return Ok(Some(chat_client_for_with_model(conn, provider, None)?));
         }
     }
     for provider in ["dashscope", "deepseek", "openrouter"]
@@ -173,7 +173,7 @@ pub(crate) fn chat_client_from_conn(conn: &Connection) -> Result<Option<ChatClie
         .chain(ai_providers::chat_ids())
     {
         if chat_provider_configured(conn, provider)? {
-            return Ok(Some(chat_client_for(conn, provider)?));
+            return Ok(Some(chat_client_for_with_model(conn, provider, None)?));
         }
     }
     Ok(None)
@@ -186,7 +186,13 @@ fn chat_provider_configured(conn: &Connection, provider: &str) -> Result<bool, S
 
 /// 为「指定」的对话提供方构建客户端（对话界面的手动选择走这里）。
 /// 未配置密钥时直接报错，让用户去对应卡片填写。
-pub(crate) fn chat_client_for(conn: &Connection, provider: &str) -> Result<ChatClient, String> {
+/// Same, with an explicit model id override (per-conversation model choice in
+/// the composer). Empty/None falls back to the stored value or the default.
+pub(crate) fn chat_client_for_with_model(
+    conn: &Connection,
+    provider: &str,
+    model_override: Option<&str>,
+) -> Result<ChatClient, String> {
     let Some(def) = ai_providers::find(provider) else {
         return Err(format!("未知的对话提供方：{provider}"));
     };
@@ -200,7 +206,10 @@ pub(crate) fn chat_client_for(conn: &Connection, provider: &str) -> Result<ChatC
         ));
     };
     let stored_model = api_keys::read_model(conn, def.id)?;
-    let model = if stored_model.is_empty() {
+    let override_model = model_override.map(str::trim).unwrap_or_default();
+    let model = if !override_model.is_empty() {
+        override_model.to_string()
+    } else if stored_model.is_empty() {
         def.default_model.to_string()
     } else {
         stored_model
@@ -501,5 +510,34 @@ mod opencode_header_tests {
     fn with_session_ignores_blank_ids() {
         let client = client("opencode-go").with_session("   ");
         assert!(client.session_id.starts_with("mindbase-"));
+    }
+}
+
+#[cfg(test)]
+mod model_override_tests {
+    use super::*;
+
+    #[test]
+    fn explicit_model_beats_stored_and_default() {
+        let mut conn = rusqlite::Connection::open_in_memory().expect("open");
+        crate::infra::db::schema_for_tests(&mut conn).expect("schema");
+        conn.execute(
+            "INSERT INTO api_keys(provider, api_key, base_url, model, updated_at) \
+             VALUES('opencode-go','test-key','','deepseek-v4.1-flash',0)",
+            [],
+        )
+        .expect("insert key");
+
+        let stored = chat_client_for_with_model(&conn, "opencode-go", None).expect("stored");
+        assert_eq!(stored.model_name(), "deepseek-v4.1-flash");
+
+        let overridden =
+            chat_client_for_with_model(&conn, "opencode-go", Some("glm-5.3")).expect("override");
+        assert_eq!(overridden.model_name(), "glm-5.3");
+
+        // 空白 override 不能把模型打成空串：回落到已存值。
+        let blank =
+            chat_client_for_with_model(&conn, "opencode-go", Some("   ")).expect("blank override");
+        assert_eq!(blank.model_name(), "deepseek-v4.1-flash");
     }
 }

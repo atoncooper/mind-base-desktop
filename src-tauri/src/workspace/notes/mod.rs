@@ -1,6 +1,6 @@
 //! Local markdown notes: CRUD with optimistic concurrency, revision
-//! snapshots (backend policy: ≥30% change after ≥10 minutes), URL-scheme
-//! sanitization, and video anchors.
+//! snapshots (backend policy: ≥30% change after ≥10 minutes) and URL-scheme
+//! sanitization.
 //!
 //! Storage is plain markdown so the content stays portable and greppable —
 //! the same source the web app edits. Rendering happens client-side through
@@ -11,18 +11,15 @@
 //! - [`types`] — webview DTOs.
 //! - [`markdown`] — URL-scheme sanitizer.
 //! - [`revisions`] — snapshot policy (time + diff gates) and pruning.
-//! - [`anchors`] — Bilibili target parsing and anchor CRUD.
 //! - [`store`] — note CRUD SQL shared by commands and agent tools.
 //! - [`commands`] — Tauri commands and the guarded save paths they share.
 
-mod anchors;
 mod commands;
 mod markdown;
 mod revisions;
 mod store;
 mod types;
 
-pub(crate) use anchors::*;
 pub(crate) use commands::*;
 pub(crate) use markdown::sanitize_markdown;
 pub(crate) use store::{
@@ -30,7 +27,7 @@ pub(crate) use store::{
     rename_note_internal,
 };
 pub(crate) use types::{
-    AnchorRow, NoteDetail, NoteListRow, PinResult, RevisionContent, RevisionMeta, UpdateResult,
+    NoteDetail, NoteListRow, PinResult, RevisionContent, RevisionMeta, UpdateResult,
 };
 
 // In-package helper that used to sit in the flat module; kept reachable for

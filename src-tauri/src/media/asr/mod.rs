@@ -36,6 +36,7 @@ mod wav;
 mod tests;
 
 pub(crate) use self::client::AsrClient;
+#[allow(unused_imports)]
 pub(crate) use self::config::{
     detect_mode, resolve_api_key, resolve_base_url, resolve_default_base, resolve_model,
 };

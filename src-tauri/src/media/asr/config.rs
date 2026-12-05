@@ -17,6 +17,7 @@ pub(crate) fn resolve_default_base() -> String {
 /// the backend's `asr.model` (`paraformer-realtime-v2`, the real-time
 /// Recognition model). Also the value `realtime_model()` falls back to when a
 /// user has set the async batch default instead of a streaming model.
+#[allow(dead_code)]
 pub(crate) const ASR_MODEL: &str = "paraformer-realtime-v2";
 
 /// Async Transcription model for long audio. Mirrors the backend's
@@ -29,6 +30,7 @@ pub(crate) const TRANSCRIPTION_MODEL: &str = "paraformer-v2";
 /// ASR key from local settings; ingest fails fast without one. The dedicated
 /// `asr` slot wins when set; otherwise fall back to the shared DashScope
 /// credential.
+#[allow(dead_code)]
 pub(crate) fn resolve_api_key(conn: &Connection) -> Result<String, String> {
     if let Some((key, _)) = api_keys::read_raw_config(conn, "asr")? {
         return Ok(key);
@@ -43,6 +45,7 @@ pub(crate) fn resolve_api_key(conn: &Connection) -> Result<String, String> {
 }
 
 /// ASR model: the dedicated `asr` slot's model when set, else the default.
+#[allow(dead_code)]
 pub(crate) fn resolve_model(conn: &Connection) -> Result<String, String> {
     let stored = api_keys::read_model(conn, "asr")?;
     Ok(if stored.trim().is_empty() {
@@ -54,6 +57,10 @@ pub(crate) fn resolve_model(conn: &Connection) -> Result<String, String> {
 
 /// ASR Base URL: the dedicated `asr` slot's value when set, else the default
 /// DashScope endpoint. `None` when nothing is stored.
+///
+/// Currently unreferenced: the video-ingestion pipeline that resolved a base
+/// URL per run was removed with the Bilibili integration.
+#[allow(dead_code)]
 pub(crate) fn resolve_base_url(conn: &Connection) -> Result<Option<String>, String> {
     match api_keys::read_raw_config(conn, "asr")? {
         Some((_, base_url)) if !base_url.trim().is_empty() => Ok(Some(base_url.trim().to_string())),

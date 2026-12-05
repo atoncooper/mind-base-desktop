@@ -5,6 +5,5 @@ mod common;
 
 mod academic;
 mod automation;
-mod custom_agents;
 mod tools;
 mod usage;

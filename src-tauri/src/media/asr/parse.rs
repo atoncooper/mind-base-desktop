@@ -1,4 +1,10 @@
 //! DashScope response parsing: task ids, poll states and transcript text.
+//!
+//! The blocking submit → poll → fetch transcription path lived in the video
+//! ingestion pipeline that was removed with the Bilibili integration, so these
+//! parsers are momentarily unreferenced; they stay for the ASR workbench.
+
+#![allow(dead_code)]
 
 use super::types::TaskState;
 

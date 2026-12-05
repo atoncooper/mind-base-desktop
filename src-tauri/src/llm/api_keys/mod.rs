@@ -38,8 +38,11 @@ mod validation;
 // Tauri IPC commands are re-exported together with the two generated macros
 // that drive `tauri::generate_handler!` path resolution.
 pub use self::catalog::{
-    __cmd__list_provider_models, __cmd__provider_catalog, __tauri_command_name_list_provider_models,
-    __tauri_command_name_provider_catalog, list_provider_models, provider_catalog,
+    __cmd__list_provider_models, __cmd__provider_catalog, __cmd__provider_models,
+    __cmd__provider_models_page, __tauri_command_name_list_provider_models,
+    __tauri_command_name_provider_catalog, __tauri_command_name_provider_models,
+    __tauri_command_name_provider_models_page, list_provider_models, provider_catalog,
+    provider_models, provider_models_page,
 };
 pub use self::e2e::{
     __cmd__test_provider_config, __tauri_command_name_test_provider_config, test_provider_config,

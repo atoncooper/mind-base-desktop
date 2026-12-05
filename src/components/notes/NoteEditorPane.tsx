@@ -8,12 +8,12 @@
  * 保存仍由 NotesView 编排（800ms 防抖 + 乐观并发），本组件纯展示与上抛。
  */
 
-import { useRef, useState } from "react";
-import { openUrl } from "@tauri-apps/plugin-opener";
-import type { NoteAnchor, RevisionMeta } from "../../lib/notes";
-import { MarkdownContent } from "../chat/MarkdownContent";
+import { confirmDelete } from "../../lib/confirm";
+import { useRef } from "react";
+import type { RevisionMeta } from "../../lib/notes";
+import { RichMarkdownEditor } from "./RichMarkdownEditor";
 
-export type EditorMode = "edit" | "preview";
+export type EditorMode = "rich" | "source";
 
 export type SaveStatus = "idle" | "dirty" | "saving" | "saved" | "conflict" | "error";
 
@@ -166,8 +166,9 @@ interface NoteEditorPaneProps {
   title: string;
   content: string;
   mode: EditorMode;
+  /** 当前笔记 id：切换时让富文本编辑器重渲染。 */
+  noteId: string;
   saveStatus: SaveStatus;
-  anchors: NoteAnchor[];
   pinned: boolean;
   revisionsOpen: boolean;
   revisions: RevisionMeta[] | null;
@@ -178,8 +179,6 @@ interface NoteEditorPaneProps {
   onModeChange: (mode: EditorMode) => void;
   onTogglePin: () => void;
   onDelete: () => void;
-  onAddAnchor: (input: string) => void;
-  onDeleteAnchor: (anchorId: string) => void;
   onToggleRevisions: () => void;
   onRestoreRevision: (revisionId: string) => void;
 }
@@ -188,8 +187,8 @@ function NoteEditorPane({
   title,
   content,
   mode,
+  noteId,
   saveStatus,
-  anchors,
   pinned,
   revisionsOpen,
   revisions,
@@ -199,13 +198,9 @@ function NoteEditorPane({
   onModeChange,
   onTogglePin,
   onDelete,
-  onAddAnchor,
-  onDeleteAnchor,
   onToggleRevisions,
   onRestoreRevision,
 }: NoteEditorPaneProps): React.JSX.Element {
-  const [anchorInput, setAnchorInput] = useState("");
-  const [anchorError, setAnchorError] = useState("");
   const bodyRef = useRef<HTMLTextAreaElement>(null);
 
   const charCount = content.replace(/\s/g, "").length;
@@ -233,7 +228,7 @@ function NoteEditorPane({
     }
     if (mod && event.key.toLowerCase() === "e") {
       event.preventDefault();
-      onModeChange(mode === "edit" ? "preview" : "edit");
+      onModeChange(mode === "rich" ? "source" : "rich");
       return;
     }
     if (mod && !event.shiftKey && event.key.toLowerCase() === "b") {
@@ -319,83 +314,40 @@ function NoteEditorPane({
           type="button"
           className="icon-button"
           aria-label="删除笔记"
-          onClick={() => window.confirm("删除这篇笔记？历史修订将一并删除。") && onDelete()}
+          onClick={() => {
+                    void confirmDelete("删除这篇笔记？历史修订将一并删除。", "删除笔记").then(
+                      (confirmed) => {
+                        if (confirmed) onDelete();
+                      },
+                    );
+                  }}
         >
           ✕
         </button>
       </div>
 
-      <div className="typ-toolbar" role="group" aria-label="视图模式">
-        <div className="note-editor__modes">
-          {(
-            [
-              ["edit", "编辑"],
-              ["preview", "预览"],
-            ] as ReadonlyArray<[EditorMode, string]>
-          ).map(([value, label]) => (
-            <button
-              key={value}
-              type="button"
-              className={mode === value ? "note-mode note-mode--active" : "note-mode"}
-              onClick={() => onModeChange(value)}
-            >
-              {label}
-            </button>
-          ))}
+      {mode === "source" && (
+        <div className="typ-toolbar note-editor__source-bar">
+          <span className="note-editor__source-hint">Markdown 源码</span>
+          <button
+            type="button"
+            className="note-mode note-mode--active"
+            onClick={() => onModeChange("rich")}
+          >
+            返回所见即所得
+          </button>
         </div>
-      </div>
-
-      {/* Anchors strip */}
-      <div className="anchors">
-        <span className="anchors__label">锚点</span>
-        {anchors.map((anchor) => (
-          <span key={anchor.id} className="ws-chip anchor-chip">
-            <button type="button" onClick={() => void openUrl(anchor.url)} title={anchor.url}>
-              【{anchor.label}】
-              {anchor.seconds > 0
-                ? ` ${Math.floor(anchor.seconds / 60)}:${String(anchor.seconds % 60).padStart(2, "0")}`
-                : ""}
-            </button>
-            <button
-              type="button"
-              className="anchor-chip__del"
-              aria-label="删除锚点"
-              onClick={() => onDeleteAnchor(anchor.id)}
-            >
-              ✕
-            </button>
-          </span>
-        ))}
-        <input
-          type="text"
-          className="cfg-input anchors__input"
-          placeholder="粘贴 B 站链接或 BV 号，回车添加"
-          value={anchorInput}
-          onChange={(event) => setAnchorInput(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              const trimmed = anchorInput.trim();
-              if (trimmed === "") return;
-              setAnchorError("");
-              onAddAnchor(trimmed);
-              setAnchorInput("");
-            }
-          }}
-        />
-        <button type="button" className="button" onClick={() => {
-          const trimmed = anchorInput.trim();
-          if (trimmed === "") return;
-          setAnchorError("");
-          onAddAnchor(trimmed);
-          setAnchorInput("");
-        }}>
-          添加
-        </button>
-      </div>
-      {anchorError !== "" && <p className="error-text">{anchorError}</p>}
+      )}
 
       {/* ── Body ── */}
-      {mode === "edit" ? (
+      {mode === "rich" ? (
+        <RichMarkdownEditor
+          markdown={content}
+          onChange={onContentChange}
+          noteKey={noteId}
+          onToggleSource={() => onModeChange("source")}
+        />
+      ) : (
         <>
           <textarea
             ref={bodyRef}
@@ -409,27 +361,10 @@ function NoteEditorPane({
           <p className="typ-hint" aria-hidden="true">
             <span><b className="kbd">Ctrl+B</b>粗体</span>
             <span><b className="kbd">Ctrl+I</b>斜体</span>
-            <span><b className="kbd">Ctrl+`</b>代码</span>
-            <span><b className="kbd">Ctrl+K</b>链接</span>
-            <span><b className="kbd">Ctrl+⇧+X</b>删除线</span>
-            <span><b className="kbd">Ctrl+1/2/3</b>标题</span>
-            <span><b className="kbd">Ctrl+⇧+Q</b>引用</span>
-            <span><b className="kbd">Ctrl+⇧+L</b>列表</span>
-            <span><b className="kbd">Tab</b>缩进</span>
-            <span><b className="kbd">Ctrl+E</b>预览</span>
+            <span><b className="kbd">Ctrl+E</b>所见即所得</span>
             <span><b className="kbd">Ctrl+S</b>保存</span>
           </p>
         </>
-      ) : (
-        <div className="typ-scroll">
-          <article className="typ-paper markdown-body">
-            {content.trim() === "" ? (
-              <p className="hint-text">（暂无内容）</p>
-            ) : (
-              <MarkdownContent content={content} />
-            )}
-          </article>
-        </div>
       )}
 
       {/* Status strip */}

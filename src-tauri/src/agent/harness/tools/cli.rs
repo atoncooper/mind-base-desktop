@@ -34,9 +34,13 @@ pub(super) fn data_dir(ctx: &ToolContext) -> Result<PathBuf, String> {
 }
 
 /// 解析 git / gh 的仓库目录：显式传入时必须是已存在的绝对路径目录；
-/// 省略时回退到应用数据目录（通常不是 git 仓库，命令会自行报错）。
+/// 省略时优先用会话绑定的项目目录（Codex 式工作区），否则回退到应用数据目录
+/// （通常不是 git 仓库，命令会自行报错）。
 pub(super) fn resolve_repo(ctx: &ToolContext, raw: Option<&str>) -> Result<PathBuf, String> {
-    let fallback = data_dir(ctx)?;
+    let fallback = match ctx.workspace.clone() {
+        Some(workspace) if workspace.is_dir() => workspace,
+        _ => data_dir(ctx)?,
+    };
     let raw = raw.map(str::trim).filter(|value| !value.is_empty());
     match raw {
         None => Ok(fallback),
@@ -52,6 +56,19 @@ pub(super) fn resolve_repo(ctx: &ToolContext, raw: Option<&str>) -> Result<PathB
             }
             if !candidate.is_dir() {
                 return Err(format!("repo 不是目录：{}", candidate.display()));
+            }
+            // 绑定项目时不允许 agent 跑到项目之外操作别人的仓库。
+            if let Some(workspace) = ctx.workspace.as_deref() {
+                let in_project = std::fs::canonicalize(workspace)
+                    .map(|root| {
+                        std::fs::canonicalize(&candidate)
+                            .map(|target| target.starts_with(&root))
+                            .unwrap_or(false)
+                    })
+                    .unwrap_or(false);
+                if !in_project {
+                    return Err("repo 越界：绑定项目后只能在项目目录内执行 git".to_string());
+                }
             }
             std::fs::canonicalize(&candidate)
                 .map_err(|err| format!("无法解析 repo 路径（{}）：{err}", candidate.display()))

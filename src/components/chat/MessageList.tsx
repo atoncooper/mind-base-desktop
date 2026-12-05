@@ -14,11 +14,12 @@ import type {
   AgentRunStat,
   ChatArtifact,
   ChatInteraction,
-  ChatMode,
   ChatSource,
   TokenUsage,
 } from "../../lib/chat";
 import { LinkifiedText } from "../../lib/linkify";
+import type { StepView } from "../../lib/chat";
+import { toolLabel } from "../../lib/tool-labels";
 import { CheckGlyph, CopyGlyph, PencilGlyph, RefreshGlyph } from "../icons";
 import ArtifactList from "./ArtifactList";
 import InteractionCard from "./InteractionCard";
@@ -171,8 +172,8 @@ export interface UiMessage {
   status: "pending" | "completed" | "failed";
   sources: ChatSource[];
   error: string;
-  /** Harness progress lines (检索 query), shown while generating. */
-  steps: string[];
+  /** Harness 执行步骤（含输入/输出/耗时，可展开）。 */
+  steps: StepView[];
   /** ask_user 交互卡片（本轮结束后出现，作答 = 下一条用户消息）。 */
   interaction?: MessageInteraction;
   /** 本轮新生成的产物（exports/ 下的文件）。 */
@@ -201,6 +202,23 @@ const ReasoningBlock = memo(function ReasoningBlock({
   const thinking = pending && !hasContent;
   const [open, setOpen] = useState(thinking);
   const wasThinking = useRef(thinking);
+  // 思考内容逐字增长时只滚动「思考块内部」，不动整个对话。
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const stickReasoningRef = useRef(true);
+  useEffect(() => {
+    const node = bodyRef.current;
+    if (node === null) return;
+    const onScroll = (): void => {
+      stickReasoningRef.current = node.scrollHeight - node.scrollTop - node.clientHeight < 24;
+    };
+    node.addEventListener("scroll", onScroll, { passive: true });
+    return () => node.removeEventListener("scroll", onScroll);
+  }, [open]);
+  useEffect(() => {
+    const node = bodyRef.current;
+    if (node === null || !open) return;
+    if (stickReasoningRef.current) node.scrollTop = node.scrollHeight;
+  }, [reasoning, open]);
   useEffect(() => {
     if (wasThinking.current && !thinking) setOpen(false);
     else if (!wasThinking.current && thinking) setOpen(true);
@@ -214,46 +232,104 @@ const ReasoningBlock = memo(function ReasoningBlock({
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
       <summary>
-        思考过程 · {reasoning.length} 字{thinking ? " · 思考中…" : ""}
+        思考过程 · ~{formatTokenCount(Math.round(reasoning.length * 0.75))} tokens
+        {thinking ? " · 思考中…" : ""}
       </summary>
-      <div className="msg-reasoning__body">{reasoning}</div>
+      <div className="msg-reasoning__body" ref={bodyRef}>
+        {reasoning}
+      </div>
     </details>
   );
 });
 
 /**
- * 折叠的执行步骤日志：
- * - 生成期间展开，实时进度照旧可见；
- * - 回合完成的瞬间自动收起为一行摘要（用到的工具去重 + 步数），
- *   正文不再被日志顶开，摘要本身即「留下的有用信息」；
- * - 用户可随时手动展开回看完整过程（onToggle 同步状态，手动展开不被覆盖）。
+ * 执行步骤卡片（参考 frontendv2 的 tool-step-card）：
+ * - 折叠时一行摘要（工具去重 + 步数），生成期间展开、完成后自动收起；
+ * - 每行可点击展开，查看**输入**（工具参数）、**输出**（工具结果）与**耗时**；
+ * - 状态：已完成 ✓ / 当前步骤「执行中…」。
  */
+type StepTone = "search" | "agent" | "file" | "shell" | "plan" | "web" | "prompt" | "calc" | "misc";
+
+function stepTone(label: string): StepTone {
+  if (label.includes("检索") || label.includes("搜索")) return "search";
+  if (label.includes("派生") || label.includes("派发") || label.includes("代理") || label.includes("团队")) return "agent";
+  if (label.includes("文件") || label.includes("读取") || label.includes("写入") || label.includes("目录") || label.includes("项目")) return "file";
+  if (label.includes("命令") || label.includes("执行") || label.includes("终端") || label.includes("git")) return "shell";
+  if (label.includes("计划")) return "plan";
+  if (label.includes("联网") || label.includes("网页") || label.includes("抓取")) return "web";
+  if (label.includes("提示词") || label.includes("技能")) return "prompt";
+  if (label.includes("计算") || label.includes("绘图") || label.includes("图像")) return "calc";
+  return "misc";
+}
+
+function StepIcon({ tone }: { tone: StepTone }): React.JSX.Element {
+  const common = {
+    width: 12,
+    height: 12,
+    viewBox: "0 0 16 16",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.4,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+    "aria-hidden": true,
+  };
+  switch (tone) {
+    case "search":
+      return <svg {...common}><circle cx="7" cy="7" r="4.2" /><path d="M10.2 10.2 14 14" /></svg>;
+    case "agent":
+      return <svg {...common}><circle cx="6" cy="5.5" r="2" /><path d="M2.5 13c0-1.9 1.6-3.1 3.5-3.1S9.5 11.1 9.5 13" /><circle cx="11.4" cy="6" r="1.5" /><path d="M10 10.4c1.7-.1 3.2.9 3.2 2.6" /></svg>;
+    case "file":
+      return <svg {...common}><path d="M4 2h5l3 3v9H4z" /><path d="M9 2v3h3" /></svg>;
+    case "shell":
+      return <svg {...common}><rect x="2" y="3" width="12" height="10" rx="1.6" /><path d="M4.6 6.4 6.4 8l-1.8 1.6M8.6 10h3" /></svg>;
+    case "plan":
+      return <svg {...common}><path d="M3 4h10M3 8h10M3 12h6" /></svg>;
+    case "web":
+      return <svg {...common}><circle cx="8" cy="8" r="5.2" /><path d="M2.8 8h10.4M8 2.8c1.6 1.5 1.6 8.9 0 10.4M8 2.8c-1.6 1.5-1.6 8.9 0 10.4" /></svg>;
+    case "prompt":
+      return <svg {...common}><path d="M4 2h5l3 3v9H4z" /><path d="M6 8h4M6 10.5h3" /></svg>;
+    case "calc":
+      return <svg {...common}><path d="M3 13V9M7 13V5M11 13V7.5" /></svg>;
+    default:
+      return <svg {...common}><path d="M9.5 2.5a2 2 0 0 0 2.8 2.8l1.2 1.2-7 7-3 1 1-3 7-7z" /></svg>;
+  }
+}
+
+/** 耗时展示：<1s 用毫秒，否则保留一位小数秒。 */
+function formatDuration(ms: number | undefined): string {
+  if (ms === undefined || ms <= 0) return "";
+  if (ms < 1000) return ms + " ms";
+  return (ms / 1000).toFixed(ms < 10_000 ? 1 : 0) + " s";
+}
+
 const StepLog = memo(function StepLog({
   steps,
   pending,
 }: {
-  steps: string[];
+  steps: StepView[];
   pending: boolean;
 }): React.JSX.Element {
   const [open, setOpen] = useState(pending);
+  const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
   const wasPending = useRef(pending);
   useEffect(() => {
     if (wasPending.current && !pending) setOpen(false);
     wasPending.current = pending;
   }, [pending]);
 
-  // 摘要行：每行取「工具名」（子代理行取括号里的代理名）后去重。
-  const tools = Array.from(
-    new Set(
-      steps.map((line) => {
-        if (line.startsWith("子agent步骤")) {
-          const match = line.match(/（(.+?)）/);
-          return match === null ? "子代理" : `子代理 ${match[1]}`;
-        }
-        return line.split("：")[0];
-      }),
-    ),
+  const labels = Array.from(
+    new Set(steps.map((step) => (step.agent !== undefined && step.agent !== "" ? "子代理·" + step.agent : toolLabel(step.action)))),
   );
+
+  function toggle(index: number): void {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(index)) next.delete(index);
+      else next.add(index);
+      return next;
+    });
+  }
 
   return (
     <details
@@ -261,16 +337,80 @@ const StepLog = memo(function StepLog({
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary>{tools.join(" · ") || "执行过程"} · {steps.length} 步</summary>
-      <ul>
-        {steps.map((line, i) => (
-          <li
-            key={`${i}-${line}`}
-            className={line.startsWith("子agent步骤") ? "sub-step" : undefined}
-          >
-            {line}
-          </li>
-        ))}
+      <summary>
+        <span className="msg-steps__summary">{labels.join(" · ") || "执行过程"}</span>
+        <span className="msg-steps__count">{steps.length} 步</span>
+      </summary>
+      <ul className="msg-steps__list">
+        {steps.map((step, index) => {
+          const running = pending && index === steps.length - 1;
+          const label = toolLabel(step.action);
+          const isOpen = expanded.has(index);
+          const input = step.input ?? "";
+          const output = step.output ?? "";
+          const hasDetail = input !== "" || output !== "";
+          // 真实工具调用（有输入/输出）即使 <1ms 也展示耗时；阶段事件不展示。
+          const duration = hasDetail && (step.durationMs ?? 0) <= 0
+            ? "<1 ms"
+            : formatDuration(step.durationMs);
+          return (
+            <li
+              key={index + "-" + step.action}
+              className={
+                "msg-step" +
+                (isOpen ? " is-open" : "") +
+                (step.agent !== undefined && step.agent !== "" ? " msg-step--sub" : "") +
+                (running ? " msg-step--running" : "")
+              }
+            >
+              <button
+                type="button"
+                className="msg-step__head"
+                onClick={() => toggle(index)}
+                disabled={!hasDetail}
+                aria-expanded={hasDetail ? isOpen : undefined}
+                title={hasDetail ? "展开查看输入 / 输出 / 耗时" : label}
+              >
+                <span className="msg-step__icon" aria-hidden="true">
+                  <StepIcon tone={stepTone(label)} />
+                </span>
+                <span className="msg-step__no">{String(step.step || index + 1).padStart(2, "0")}</span>
+                <span className="msg-step__label">
+                  {step.agent !== undefined && step.agent !== "" ? "子代理·" + step.agent + " · " : ""}
+                  {label}
+                </span>
+                {step.query !== "" && (
+                  <span className="msg-step__query" title={step.query}>
+                    {step.query}
+                  </span>
+                )}
+                {duration !== "" && <span className="msg-step__duration">{duration}</span>}
+                <span className="msg-step__status">{running ? "执行中…" : "✓"}</span>
+                {hasDetail && (
+                  <span className={isOpen ? "msg-step__chevron is-open" : "msg-step__chevron"} aria-hidden="true">
+                    ▾
+                  </span>
+                )}
+              </button>
+              {isOpen && hasDetail && (
+                <div className="msg-step__detail">
+                  {input !== "" && (
+                    <div className="msg-step__block">
+                      <span className="msg-step__block-label">输入</span>
+                      <pre>{input}</pre>
+                    </div>
+                  )}
+                  {output !== "" && (
+                    <div className="msg-step__block">
+                      <span className="msg-step__block-label">输出</span>
+                      <pre>{output}</pre>
+                    </div>
+                  )}
+                </div>
+              )}
+            </li>
+          );
+        })}
       </ul>
     </details>
   );
@@ -383,7 +523,7 @@ const UserRow = memo(function UserRow({
 
   if (editing) {
     return (
-      <div className="msg-row msg-row--user">
+      <div className="msg-row msg-row--user" data-chat-anchor={message.id}>
         <div className="user-edit">
           <textarea
             className="cfg-input user-edit__input"
@@ -418,7 +558,7 @@ const UserRow = memo(function UserRow({
   }
 
   return (
-    <div className="msg-row msg-row--user">
+    <div className="msg-row msg-row--user" data-chat-anchor={message.id}>
       <div className="bubble bubble--user">
         <LinkifiedText text={message.content} />
       </div>
@@ -455,24 +595,90 @@ const UserRow = memo(function UserRow({
   );
 });
 
+/** 助手消息的操作按钮（复制 / 重新生成 / 重试）。 */
+function AssistantActions({
+  message,
+  canRegenerate,
+  onRegenerate,
+  onRetry,
+  align = "end",
+}: {
+  message: UiMessage;
+  canRegenerate: boolean;
+  onRegenerate: (messageId: string) => void;
+  onRetry: (messageId: string) => void;
+  /** 默认右对齐；卡片之后的那组用左对齐。 */
+  align?: "start" | "end";
+}): React.JSX.Element {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div
+      className={
+        align === "start"
+          ? "msg-assistant__actions msg-assistant__actions--start"
+          : "msg-assistant__actions"
+      }
+    >
+      {message.status === "completed" && message.content.trim() !== "" && (
+        <button
+          type="button"
+          className="icon-button"
+          aria-label={copied ? "已复制" : "复制"}
+          title={copied ? "已复制" : "复制"}
+          onClick={() => {
+            void copyToClipboard(message.content).then((ok) => {
+              if (!ok) return;
+              setCopied(true);
+              window.setTimeout(() => setCopied(false), 1500);
+            });
+          }}
+        >
+          {copied ? <CheckGlyph /> : <CopyGlyph />}
+        </button>
+      )}
+      {message.status === "completed" && canRegenerate && (
+        <button
+          type="button"
+          className="icon-button"
+          aria-label="重新生成"
+          title="重新生成这条回答（会替换旧回答）"
+          onClick={() => onRegenerate(message.id)}
+        >
+          <RefreshGlyph />
+        </button>
+      )}
+      {message.status === "failed" && (
+        <button
+          type="button"
+          className="icon-button"
+          aria-label="重试"
+          title="重试"
+          onClick={() => onRetry(message.id)}
+        >
+          <RefreshGlyph />
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** 单行消息：memo 化——流式时只有最后一条的对象引用在变，其余行零开销。 */
 const MessageRow = memo(
   function MessageRow({
     message,
     showCursor,
     liveAgent,
-    planView,
     interactionLocked,
     canRegenerate,
     onRetry,
     onRegenerate,
     onEditResend,
     onAnswerInteraction,
+    hideActions = false,
   }: {
     message: UiMessage;
     showCursor: boolean;
     liveAgent: LiveAgentStatus | null;
-    planView: PlanView | null;
     /** 已有新一轮在跑：交互卡片暂不可作答（memo 比较器需感知，避免旧闭包）。 */
     interactionLocked: boolean;
     /** 是否允许重新生成这条回答（仅最后一条已完成的助手消息）。 */
@@ -481,9 +687,9 @@ const MessageRow = memo(
     onRegenerate: (messageId: string) => void;
     onEditResend: (messageId: string, text: string) => void;
     onAnswerInteraction: (messageId: string, text: string) => void;
+    /** 由列表末尾统一渲染操作按钮时，隐藏行内按钮。 */
+    hideActions?: boolean;
   }): React.JSX.Element {
-    // 复制成功的短暂反馈（1.5s 后恢复 CopyGlyph）；内部 state 不参与 memo 比较。
-    const [copied, setCopied] = useState(false);
     return message.role === "user" ? (
       <UserRow message={message} onEditResend={onEditResend} />
     ) : (
@@ -503,32 +709,6 @@ const MessageRow = memo(
                 {liveAgent.step > 0 ? `第 ${liveAgent.step} 步 · ` : ""}
                 {liveAgent.action}
               </span>
-            </div>
-          )}
-          {message.status === "pending" && planView !== null && (
-            <div className="plan-panel" role="status">
-              <div className="plan-panel__head">
-                任务计划 v{planView.version} ·{" "}
-                {
-                  planView.steps.filter(
-                    (s) => s.status === "done" || s.status === "skipped",
-                  ).length
-                }
-                /{planView.steps.length} 完成
-              </div>
-              <ol className="plan-panel__steps">
-                {planView.steps.map((step, i) => (
-                  <li key={i} className={`plan-step plan-step--${step.status}`}>
-                    <span className="plan-step__mark">
-                      {PLAN_MARKS[step.status] ?? "·"}
-                    </span>
-                    <span className="plan-step__desc">{step.desc}</span>
-                    {step.note !== "" && (
-                      <span className="plan-step__note"> — {step.note}</span>
-                    )}
-                  </li>
-                ))}
-              </ol>
             </div>
           )}
           {message.steps.length > 0 && (
@@ -582,51 +762,17 @@ const MessageRow = memo(
           <SourceChips sources={message.sources} />
           <UsageFootnote usage={message.usage} />
           <AgentRunFootnote runs={message.agentRuns} />
-          {(message.status === "failed" ||
-            (message.status === "completed" &&
-              (canRegenerate || message.content.trim() !== ""))) && (
-            <div className="msg-assistant__actions">
-              {message.status === "completed" && message.content.trim() !== "" && (
-                <button
-                  type="button"
-                  className="icon-button"
-                  aria-label={copied ? "已复制" : "复制"}
-                  title={copied ? "已复制" : "复制"}
-                  onClick={() => {
-                    void copyToClipboard(message.content).then((ok) => {
-                      if (!ok) return;
-                      setCopied(true);
-                      window.setTimeout(() => setCopied(false), 1500);
-                    });
-                  }}
-                >
-                  {copied ? <CheckGlyph /> : <CopyGlyph />}
-                </button>
-              )}
-              {message.status === "completed" && canRegenerate && (
-                <button
-                  type="button"
-                  className="icon-button"
-                  aria-label="重新生成"
-                  title="重新生成这条回答（会替换旧回答）"
-                  onClick={() => onRegenerate(message.id)}
-                >
-                  <RefreshGlyph />
-                </button>
-              )}
-              {message.status === "failed" && (
-                <button
-                  type="button"
-                  className="icon-button"
-                  aria-label="重试"
-                  title="重试"
-                  onClick={() => onRetry(message.id)}
-                >
-                  <RefreshGlyph />
-                </button>
-              )}
-            </div>
-          )}
+          {!hideActions &&
+            (message.status === "failed" ||
+              (message.status === "completed" &&
+                (canRegenerate || message.content.trim() !== ""))) && (
+              <AssistantActions
+                message={message}
+                canRegenerate={canRegenerate}
+                onRegenerate={onRegenerate}
+                onRetry={onRetry}
+              />
+            )}
         </div>
       </div>
     );
@@ -634,8 +780,10 @@ const MessageRow = memo(
   (a, b) =>
     a.message === b.message &&
     a.showCursor === b.showCursor &&
+    a.liveAgent === b.liveAgent &&
     a.interactionLocked === b.interactionLocked &&
-    a.canRegenerate === b.canRegenerate,
+    a.canRegenerate === b.canRegenerate &&
+    a.hideActions === b.hideActions,
 );
 
 export interface PlanStepView {
@@ -643,19 +791,6 @@ export interface PlanStepView {
   status: string;
   note: string;
 }
-
-export interface PlanView {
-  version: number;
-  steps: PlanStepView[];
-}
-
-const PLAN_MARKS: Record<string, string> = {
-  done: "✓",
-  in_progress: "▶",
-  failed: "✗",
-  skipped: "⊘",
-  pending: "·",
-};
 
 export interface LiveAgentStatus {
   /** 展示名（含子代理标注）。 */
@@ -665,41 +800,16 @@ export interface LiveAgentStatus {
   step: number;
 }
 
-/** 各对话模式空态的文案与建议（简历/PPT 走专用引导）。 */
-const MODE_EMPTY_COPY: Record<
-  ChatMode,
-  { kicker: string; title: string; text: string; suggestions: string[] }
-> = {
-  chat: {
-    kicker: "MINDBASE · 本地知识库",
-    title: "与你的收藏夹对话",
-    text: "基于已入库的视频转写内容回答，每条结论都带来源。",
-    suggestions: [
-      "我的收藏里都讲了哪些内容？",
-      "总结一下和检索相关的视频要点",
-      "知识库里提到过哪些工具或框架？",
-    ],
-  },
-  resume: {
-    kicker: "简历制作模式",
-    title: "把对话聊成一份简历",
-    text: "把项目细节、技术栈和量化成果聊具体，助手把全部对话提炼成一份 Markdown 简历，存到 exports 文件夹——「简历」页可查所有生成记录。",
-    suggestions: [
-      "请根据我们的历史对话生成一份简历",
-      "我想先聊聊我的项目经历",
-      "补充一下我的技术栈和量化成果",
-    ],
-  },
-  slides: {
-    kicker: "PPT 制作模式",
-    title: "从一个主题到一套 PPT",
-    text: "告诉助手主题，它会先检索知识库取材、给出分页大纲，再渲染成 .pptx（含每页要点与讲者备注），存到 exports 文件夹——「PPT」页可查所有生成记录。",
-    suggestions: [
-      "请帮我制作一套关于「RAG 系统架构与实践」的 PPT",
-      "制作一份面向新人的培训课件 PPT",
-      "先给这套 PPT 拟一个大纲再动手",
-    ],
-  },
+/** 统一空态：一个对话入口，产物统一进文件库。 */
+const EMPTY_COPY = {
+  kicker: "MINDBASE · 本地知识库",
+  title: "一个对话框，什么都能做",
+  text: "直接说要什么——查资料、写 Word/PPT/Excel、做代码、整理笔记；核心 Agent 会派生合适的子代理去做，成品统一进「文件库」。",
+  suggestions: [
+    "帮我把最近的项目经历整理成一份简历（Word）",
+    "做一个 8 页的产品介绍 PPT",
+    "知识库里关于检索的内容，总结成一份 Markdown",
+  ],
 };
 
 interface MessageListProps {
@@ -708,12 +818,8 @@ interface MessageListProps {
   busy: boolean;
   /** 对话进行中的实时 agent 状态（谁在干活/正在做什么）；null = 空闲。 */
   liveAgent: LiveAgentStatus | null;
-  /** 任务计划面板（plan 工具维护的检查点清单）。 */
-  planView: PlanView | null;
-  /** 额外的滚动容器类（模式区分：mode-resume / mode-slides）。 */
+  /** 额外的滚动容器类。 */
   className?: string;
-  /** 当前对话模式（决定空态文案与建议）。 */
-  mode?: ChatMode;
   onSuggestion: (text: string) => void;
   /** 重试一条失败的回复（沿用其上方用户消息重新生成）。 */
   onRetry: (messageId: string) => void;
@@ -723,23 +829,27 @@ interface MessageListProps {
   onEditResend: (messageId: string, text: string) => void;
   /** 交互卡片作答：文本作为下一条用户消息发送。 */
   onAnswerInteraction: (messageId: string, text: string) => void;
+  /** 消息流末尾的附加内容（例如本轮「已编辑文件」卡片）。 */
+  footer?: React.ReactNode;
 }
 
 function MessageList({
   messages,
   busy,
   liveAgent,
-  planView,
   className = "",
-  mode = "chat",
   onSuggestion,
   onRetry,
   onRegenerate,
   onEditResend,
   onAnswerInteraction,
+  footer,
 }: MessageListProps): React.JSX.Element {
   const scrollRef = useRef<HTMLDivElement>(null);
   const prevCountRef = useRef(0);
+  // 用户意图：只有停留在底部时才跟随流式输出；手动向上翻后不再自动滚动。
+  const stickToBottomRef = useRef(true);
+  const lastSignatureRef = useRef("");
 
   useEffect(() => {
     const node = scrollRef.current;
@@ -754,12 +864,34 @@ function MessageList({
     const historyLoaded = prevCount === 0 && count > 1;
     const userSent = count > prevCount && messages[prevCount]?.role === "user";
     if (historyLoaded || userSent) {
+      stickToBottomRef.current = true;
       node.scrollTop = node.scrollHeight;
       return;
     }
-    const distance = node.scrollHeight - node.scrollTop - node.clientHeight;
-    if (distance < 120) node.scrollTop = node.scrollHeight;
+    // 思考内容增长只滚动思考组件本身，不拽动对话；只有正文/步骤变化才跟随。
+    const last = messages[count - 1];
+    const signature = last === undefined ? "" : last.id + ":" + last.content.length + ":" + last.steps.length + ":" + last.status;
+    const onlyReasoning = signature === lastSignatureRef.current;
+    lastSignatureRef.current = signature;
+    if (!onlyReasoning && stickToBottomRef.current) node.scrollTop = node.scrollHeight;
   }, [messages]);
+
+  // 滚动意图：离底部超过 40px 视为「在回看」，回到底部附近则恢复跟随。
+  //
+  // 注意：空会话首屏渲染的是另一个容器，mount 时 scrollRef 还是 null；如果只在
+  // mount 挂一次监听，消息到来后新容器就永远没有监听器，stick 会一直是 true，
+  // 表现为「生成中无法往上滑」。这里以「是否已有消息」为依赖，切到消息容器后重挂。
+  const hasMessages = messages.length > 0;
+  useEffect(() => {
+    const node = scrollRef.current;
+    if (node === null) return;
+    const onScroll = (): void => {
+      const distance = node.scrollHeight - node.scrollTop - node.clientHeight;
+      stickToBottomRef.current = distance < 40;
+    };
+    node.addEventListener("scroll", onScroll, { passive: true });
+    return () => node.removeEventListener("scroll", onScroll);
+  }, [hasMessages]);
 
   if (messages.length === 0) {
     if (busy) {
@@ -784,15 +916,6 @@ function MessageList({
                   <span className="agent-live__action">正在恢复执行现场…</span>
                 )}
               </div>
-              {planView !== null && (
-                <div className="plan-panel" role="status">
-                  <div className="plan-panel__head">
-                    任务计划 v{planView.version} ·{" "}
-                    {planView.steps.filter((s) => s.status === "done" || s.status === "skipped").length}
-                    /{planView.steps.length} 完成
-                  </div>
-                </div>
-              )}
               <span className="typing-dots" aria-label="正在运行">
                 <i />
                 <i />
@@ -805,11 +928,11 @@ function MessageList({
     }
     return (
       <div className={`msg-scroll chat-empty mode-in ${className}`.trim()}>
-        <p className="chat-empty__kicker">{MODE_EMPTY_COPY[mode].kicker}</p>
-        <h2 className="chat-empty__title">{MODE_EMPTY_COPY[mode].title}</h2>
-        <p className="chat-empty__text">{MODE_EMPTY_COPY[mode].text}</p>
+        <p className="chat-empty__kicker">{EMPTY_COPY.kicker}</p>
+        <h2 className="chat-empty__title">{EMPTY_COPY.title}</h2>
+        <p className="chat-empty__text">{EMPTY_COPY.text}</p>
         <div className="chat-empty__suggestions">
-          {MODE_EMPTY_COPY[mode].suggestions.map((text) => (
+          {EMPTY_COPY.suggestions.map((text) => (
             <button key={text} type="button" className="suggest-chip" onClick={() => onSuggestion(text)}>
               {text}
             </button>
@@ -834,15 +957,25 @@ function MessageList({
             message={message}
             showCursor={showCursor && message === lastMessage}
             liveAgent={message === lastMessage ? liveAgent : null}
-            planView={message === lastMessage ? planView : null}
             interactionLocked={busy}
             canRegenerate={canRegenerate && message === lastAssistant}
             onRetry={onRetry}
             onRegenerate={onRegenerate}
             onEditResend={onEditResend}
             onAnswerInteraction={onAnswerInteraction}
+            hideActions={footer !== undefined && message === lastAssistant}
           />
         ))}
+        {footer}
+        {footer !== undefined && lastAssistant !== undefined && (
+          <AssistantActions
+            message={lastAssistant}
+            canRegenerate={canRegenerate}
+            onRegenerate={onRegenerate}
+            onRetry={onRetry}
+            align="start"
+          />
+        )}
       </div>
     </div>
   );

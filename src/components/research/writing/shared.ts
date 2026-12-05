@@ -1,10 +1,9 @@
 /**
- * 写作 tab 共用常量与纯函数（文档类型默认章节 / 文案 / 导出摘要）。
+ * 写作 tab 共用常量与纯函数（文档类型默认章节 / 文案）。
  */
 
 import {
   DEFAULT_MANUSCRIPT_SECTIONS, MANUSCRIPT_DOCUMENT_KIND_LABELS,
-  type DocxExport, type LatexExport,
 } from "../../../lib/research";
 
 /** 各文档类型的默认章节（新建时提交给后端；未知类型退化为自定义）。 */
@@ -34,24 +33,6 @@ export function kindLabel(kind: string): string {
 export const STATUS_LABEL: Record<string, string> = {
   draft: "草稿", review: "待审", ready: "待审", final: "定稿", done: "已完成",
 };
-
-/** 导出摘要：N 个章节 · M 字。 */
-export function describeExport(info: DocxExport | LatexExport): string {
-  const parts: string[] = [];
-  if (typeof info.sections === "number") parts.push(info.sections + " 个章节");
-  if (typeof info.words === "number") parts.push(info.words + " 字");
-  return parts.length > 0 ? parts.join(" · ") : "已导出";
-}
-
-/** 写作中栏视图模式。 */
-export type WritingViewMode = "edit" | "split" | "preview";
-
-/** 视图模式按钮（顺序即展示顺序）。 */
-export const WRITING_VIEW_MODES: Array<{ id: WritingViewMode; label: string }> = [
-  { id: "edit", label: "编辑" },
-  { id: "split", label: "分栏" },
-  { id: "preview", label: "预览" },
-];
 
 /** 右栏 / 阅读编辑里的 AI 动作（仍走主聊天 jumpToChat）。 */
 export type WritingAiAction = "continue" | "polish" | "cite";

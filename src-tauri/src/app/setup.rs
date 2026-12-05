@@ -9,6 +9,9 @@ pub(crate) fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
     // redirect it) and share it as managed state. Fail fast: without the data
     // layer the app has no usable feature set.
     let db = crate::infra::db::init(app.handle())?;
+    // 进程管理员：清理上次遗留进程，启动空闲回收。
+    let admin_dir = db.data_dir.lock().map(|dir| dir.clone()).unwrap_or_default();
+    crate::agent::harness::runtime_units::init(&admin_dir, db.clone());
     // Initialise the file logger under the active data dir so ASR and pipeline
     // failures can be inspected on disk, and seed the editable agent-prompt
     // defaults (<data>/prompts/**.md).

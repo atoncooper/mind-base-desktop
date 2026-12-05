@@ -1,6 +1,6 @@
 [package]
 name = "mind-base-desktop"
-version = "0.2.0"
+version = "0.3.0"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2021"
@@ -23,7 +23,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon"] }
+tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
 tauri-plugin-opener = "2"
 # Sidecar resolution for the bundled ffmpeg/ffprobe binaries.
 tauri-plugin-shell = "2"
@@ -39,7 +39,7 @@ rusqlite = { version = "0.37", features = ["bundled"] }
 # (proxy-from-env stays OFF: ureq must not read env proxy variables.)
 ureq = { version = "2.10", features = ["json", "socks-proxy"] }
 semver = "1"
-# MD5 for B站 WBI request signing (wbi.rs).
+# MD5 digests (file dedup, web-capture filenames, dataset import, quiz history).
 md-5 = "0.10"
 # Mind map exports arrive from the webview base64-encoded (PNG/SVG/MD → exports/).
 base64 = "0.22"

@@ -3,8 +3,8 @@
  * 复用桌面端 .card/.tabs/.button/.status/.text-input 与主题变量，无独立图标。
  */
 
+import { confirmDelete } from "../../lib/confirm";
 import { useEffect, useState } from "react";
-import { confirm } from "@tauri-apps/plugin-dialog";
 import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import { useToast } from "../../lib/toast";
 import {
@@ -131,7 +131,7 @@ export default function LiteratureTab({ projectId }: { projectId: string }): Rea
   }
 
   async function handleDelete(ref: LiteratureRef): Promise<void> {
-    const confirmed = await confirm("删除文献「" + ref.title + "」？该操作不可恢复。", { title: "删除文献", kind: "warning" });
+    const confirmed = await confirmDelete("删除文献「" + ref.title + "」？该操作不可恢复。", "删除文献");
     if (!confirmed) return;
     setDeletingId(ref.id); setError(null);
     try {

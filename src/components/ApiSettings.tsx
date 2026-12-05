@@ -9,11 +9,12 @@
  * Python + faster-whisper, auto-installed and auto-started).
  */
 
+import { confirmWarning } from "../lib/confirm";
 import { useEffect, useRef, useState } from "react";
 import {
   listProviders,
   listProviderCatalog,
-  listProviderModels,
+  providerModelsPage,
   saveProviderConfig,
   clearProviderKey,
   setDefaultProvider,
@@ -33,7 +34,6 @@ import {
 } from "../lib/local-ocr";
 import type { LocalOcrModelStatus } from "../lib/local-ocr";
 import { toErrorMessage } from "../lib/updater";
-import BiliAccountCard from "./BiliAccountCard";
 import type { ItemState, Feedback } from "../lib/ui-state";
 
 /** 目录加载失败时的兜底显示名（正常路径使用 providerCatalog 的 label）。 */
@@ -383,6 +383,16 @@ function ApiSettings({ hidden }: ApiSettingsProps) {
       }
       // The credential is stored now - mask it again.
       setShowKeys((prev) => ({ ...prev, [provider]: false }));
+      // 保存成功后自动预取模型候选（10 分钟缓存，失败静默）：
+      // 这样用户不用每次先去端点手动拉一次模型列表。
+      void providerModelsPage(provider, 0, 200).then(
+        (page) => {
+          if (page.models.length > 0) {
+            setModelLists((prev) => ({ ...prev, [provider]: page.models }));
+          }
+        },
+        () => undefined,
+      );
       const mask = saved?.maskedKey !== undefined && saved.maskedKey !== null ? ` · ${saved.maskedKey}` : "";
       setRowFeedback((prev) => ({
         ...prev,
@@ -400,6 +410,12 @@ function ApiSettings({ hidden }: ApiSettingsProps) {
 
   /** Clear one provider's stored key, keeping base URL / model. */
   async function handleClearKey(provider: string): Promise<void> {
+    const confirmed = await confirmWarning(
+      "清除这个提供方的 API Key？Base URL 与模型会保留，但需要重新填写密钥才能再次使用。",
+      "清除密钥",
+      "清除",
+    );
+    if (!confirmed) return;
     setBusyProvider(provider);
     setRowFeedback((prev) => ({ ...prev, [provider]: null }));
     try {
@@ -423,24 +439,31 @@ function ApiSettings({ hidden }: ApiSettingsProps) {
     }
   }
 
-  /** 从提供方端点拉取模型列表（GET /models），填充模型输入框候选。 */
+  /** 从提供方端点拉取模型列表（GET /models），填充模型输入框候选。
+   *  分页拉取：只取第一页（最多 200 条），避免 OpenRouter 这类 400+ 模型
+   *  一次性塞进 datalist。 */
   async function handleFetchModels(provider: string): Promise<void> {
     setFetchingModels(provider);
     setRowFeedback((prev) => ({ ...prev, [provider]: null }));
     try {
-      const models = await listProviderModels(provider);
-      if (models.length === 0) {
+      const page = await providerModelsPage(provider, 0, 200);
+      if (page.models.length === 0) {
         setRowFeedback((prev) => ({
           ...prev,
           [provider]: { kind: "error", text: "端点没有返回模型列表（可能不支持 /models）" },
         }));
       } else {
-        setModelLists((prev) => ({ ...prev, [provider]: models }));
+        setModelLists((prev) => ({ ...prev, [provider]: page.models }));
         setRowFeedback((prev) => ({
           ...prev,
           [provider]: {
             kind: "ok",
-            text: "已获取 " + models.length + " 个模型，可在模型输入框中下拉选择",
+            text:
+              "已获取 " +
+              page.models.length +
+              " 个模型" +
+              (page.hasMore ? "（共 " + page.total + " 个，仅展示前 " + page.models.length + " 个）" : "") +
+              "，可在模型输入框中下拉选择",
           },
         }));
       }
@@ -1185,8 +1208,6 @@ function ApiSettings({ hidden }: ApiSettingsProps) {
 
   return (
     <div className="settings-pane" hidden={hidden}>
-      <BiliAccountCard />
-
       <section className="card">
         <h2 className="card__title">
           <span className="card__index">01b</span>视觉读图

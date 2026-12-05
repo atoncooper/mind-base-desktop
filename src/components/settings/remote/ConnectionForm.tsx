@@ -166,7 +166,7 @@ export default function ConnectionForm({
                 type="password"
                 autoComplete="new-password"
                 value={draft.password}
-                placeholder="SSH 登录密码（保存在系统凭据管理器）"
+                placeholder="SSH 登录密码"
                 onChange={(event) => updateDraft({ password: event.target.value })}
               />
             </div>

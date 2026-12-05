@@ -14,6 +14,7 @@ use super::wav::{guess_audio_mime, openai_transcribe_endpoint, tiny_wav};
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 pub(super) const UPLOAD_TIMEOUT: Duration = Duration::from_secs(600);
+#[allow(dead_code)] // only the blocking submit/poll path used it (removed)
 const POLL_INTERVAL: Duration = Duration::from_millis(1500);
 
 /// Blocking DashScope client shared by every call of one ingestion run.
@@ -44,6 +45,10 @@ pub(crate) struct AsrClient {
     pub(super) data_dir: Option<PathBuf>,
 }
 
+/// The submit/poll transcription methods below lost their only caller when the
+/// video-ingestion pipeline was removed; the impl is annotated (not deleted) so
+/// the ASR workbench can re-adopt them.
+#[allow(dead_code)]
 impl AsrClient {
     /// Construct a client for one ingestion run. The optional `ffmpeg_path`
     /// is used by the WebSocket real-time path to transcode audio to raw PCM.

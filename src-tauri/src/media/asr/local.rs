@@ -10,8 +10,9 @@ use super::types::StageLog;
 
 impl AsrClient {
     /// DashScope local-file path. The audio is transcoded to a 16k mono WAV
-    /// (B站 serves `.m4s`, which DashScope's `paraformer-v2` often can't
-    /// decode directly), then transcribed by scheduling the Python ASR worker
+    /// (streaming containers such as `.m4s`, which DashScope's
+    /// `paraformer-v2` often can't decode directly), then transcribed by
+    /// scheduling the Python ASR worker
     /// (`scripts/asr_dashscope.py`). The Python worker mirrors the verified
     /// backend logic and uses the official dashscope SDK to upload — which the
     /// hand-rolled Rust OSS upload kept failing with 403. The real-time
@@ -35,8 +36,8 @@ impl AsrClient {
         }
 
         // 2. Fallback: real-time Recognition over the WebSocket (timed PCM
-        //    chunks). Long-form B站 audio rarely succeeds here, but it is a
-        //    last resort rather than a primary path.
+        //    chunks). Long-form audio rarely succeeds here, but it is a last
+        //    resort rather than a primary path.
         on_stage("回退到实时 Recognition");
         let (bytes, content_type) = self.read_local_audio(path)?;
         self.transcribe_websocket(&bytes, content_type, on_stage)

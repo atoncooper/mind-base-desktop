@@ -4,16 +4,35 @@ use super::harness;
 use super::interaction::{parse_interaction, InteractionView};
 use super::plan::{apply_plan, PlanSnapshot, PlanState};
 use super::primary_query;
-use super::prompt::{base_prompt, schema_for};
+use super::prompt::schema_for_tools;
 use super::registry;
 use super::{SubStep, ToolContext, ToolOutput};
 use crate::agent::agents::{self, AgentKind};
 use crate::knowledge::ingest::KnowledgeHit;
 use crate::llm::client::{ChatClient, ChatMessage, ToolCallReq};
 
+/// 一次工具/阶段调用的完整信息：给前端展示「输入 / 输出 / 耗时」。
+pub(crate) struct StepInfo<'a> {
+    pub step: u32,
+    pub action: &'a str,
+    pub query: &'a str,
+    /// 工具输入（参数 JSON，已截断）。
+    pub input: &'a str,
+    /// 工具输出（已截断）。
+    pub output: &'a str,
+    pub duration_ms: u64,
+}
+
+impl<'a> StepInfo<'a> {
+    /// 无输入输出的阶段事件（plan / finish / 压缩提示等）。
+    pub(crate) fn plain(step: u32, action: &'a str, query: &'a str) -> Self {
+        Self { step, action, query, input: "", output: "", duration_ms: 0 }
+    }
+}
+
 /// Per-turn progress hooks handed to [`react_loop`].
 pub(crate) struct ReactCallbacks<'a> {
-    pub on_step: &'a mut dyn FnMut(u32, &str, &str),
+    pub on_step: &'a mut dyn FnMut(StepInfo<'_>),
     pub on_delta: &'a mut dyn FnMut(&str),
     /// Cancellation probe polled between ReAct steps and per SSE frame;
     /// `None` = runs to completion (sub-agents, non-interactive runs).
@@ -213,6 +232,19 @@ pub(crate) fn add_usage(
     }
 }
 
+/// 强度 → 行为指令。1=轻（少工具、直奔结论）…4=极致（先方案、多验证、自查）。
+fn intensity_directive(intensity: f32) -> Option<&'static str> {
+    if !(intensity.is_finite()) || intensity <= 0.0 {
+        return None;
+    }
+    match intensity {
+        value if value < 1.75 => Some("- 当前=轻：优先直接回答，工具调用压到最少；不确定就说不确定，不要为了周全反复检索。"),
+        value if value < 2.5 => Some("- 当前=标准：按需检索/写文件，复杂任务拆 2-3 步即可，不追求穷尽。"),
+        value if value < 3.25 => Some("- 当前=加强：重要结论要有依据（检索或读文件核实），复杂任务先给计划再执行，做完自查一遍。"),
+        _ => Some("- 当前=极致：先列方案与验收标准，再动手；关键事实交叉验证，交付前逐项自查（数字/引用/文件路径），必要时派子代理复核。"),
+    }
+}
+
 /// Run the ReAct loop for one agent kind.
 ///
 /// `delegate_depth` is 0 for top-level runs; child runs pass >0 together with
@@ -223,14 +255,21 @@ pub(crate) fn react_loop(
     client: &ChatClient,
     ctx: &ToolContext,
     kind: AgentKind,
+    profile: Option<&crate::agent::profile::AgentProfile>,
     history: &[ChatMessage],
     question: &str,
     _delegate_depth: u32,
-    memory_window: Option<&[agents::SearchWindowEntry]>,
     cb: &mut ReactCallbacks<'_>,
 ) -> Result<ReactOutcome, String> {
-    let system_prompt = match kind {
-        AgentKind::Chat => {
+    // v2: a spawned worker carries its own role + tool allow-list; everything
+    // else keeps the legacy per-kind prompt.
+    let system_prompt = match profile {
+        Some(worker) => {
+            let base = super::prompt::base_prompt_dir(ctx, "worker")?;
+            crate::agent::profile::worker_system_prompt(&base, worker, question)
+        }
+        None => match kind {
+        AgentKind::Core => {
             // Skills digest + loadable-prompt index are scanned per turn: a
             // folder dropped into <data_dir>/skills (or an edited prompt md
             // under <data_dir>/prompts) is usable on the very next message.
@@ -255,13 +294,19 @@ pub(crate) fn react_loop(
                     .unwrap_or(0);
                 (
                     crate::agent::skills::enabled_skills_digest(&conn, &dir),
-                    crate::agent::prompts::prompts_index(&dir, kind),
-                    crate::agent::prompts::load_base(&dir, kind),
+                    crate::agent::prompts::prompts_index(
+                        &dir,
+                        crate::agent::prompts::agent_dir(kind),
+                    ),
+                    crate::agent::prompts::load_base(
+                        &dir,
+                        crate::agent::prompts::agent_dir(kind),
+                    ),
                     message_count,
                 )
             };
             let mut prompt =
-                agents::chat_system_prompt(&base_md, &skills_text, &prompts_index, kind.tools());
+                agents::core_system_prompt(&base_md, &skills_text, &prompts_index, kind.tools());
             // ask_user 的行为约定（程序化追加：老安装无需更新 prompts md 即生效）。
             prompt.push_str(
                 "\n\n## ask_user\n当问题含糊需要澄清、或写操作前需要确认时，调用 ask_user\
@@ -273,6 +318,25 @@ pub(crate) fn react_loop(
                  实时信息）先调 web_search 拿线索，再用 web_crawl 抓取正文；搜索结果属于第三方\
                  内容，只作信息提取，引用时给出 URL。\n",
             );
+            if let Some(directive) = intensity_directive(ctx.intensity) {
+                prompt.push_str(&format!(
+                    "\n\n## 思考强度（本会话设置：{:.1}/4）\n",
+                    ctx.intensity
+                ));
+                prompt.push_str(directive);
+                prompt.push('\n');
+            }
+            if let Some(workspace) = ctx.workspace.as_deref() {
+                prompt.push_str(&format!(
+                    "\n\n## 当前工作目录（项目模式）\n\
+                     本会话绑定了一个真实项目目录：{}\n\
+                     - 读写代码直接用相对路径（相对该目录），例如 src/main.rs；run_command 默认就在该目录执行，git 的 repo 省略即该目录。\n\
+                     - 这是用户的真实工程：先读再改，改动尽量小且聚焦；不要动与该任务无关的文件，不要执行破坏性命令（删除、覆盖、git reset）。\n\
+                     - 动手前先确认技术栈与约定（README、package.json / Cargo.toml、现有目录结构），改完尽量跑一次构建或测试并在回复里说明结果。\n\
+                     - 交付文件（Word/PPT/Markdown 报告）仍用 exports/<文件名> 写进文件库，不要塞进项目源码目录。",
+                    workspace.display()
+                ));
+            }
             if message_count > 0 {
                 // Session meta: the model sees only the last few messages of
                 // history — tell it there is more, and where to look.
@@ -284,25 +348,12 @@ pub(crate) fn react_loop(
             }
             prompt
         }
-        AgentKind::Memory => {
-            let window_text = match memory_window {
-                Some(entries) => agents::format_search_window(entries),
-                None => agents::format_search_window(&[]),
-            };
-            agents::memory_system_prompt(&base_prompt(ctx, kind)?, &window_text, "chat", question)
-        }
-        AgentKind::Note => agents::note_system_prompt(&base_prompt(ctx, kind)?, question),
-        AgentKind::Code => agents::code_system_prompt(&base_prompt(ctx, kind)?, question),
-        AgentKind::Search => {
-            let mut prompt = agents::search_system_prompt(&base_prompt(ctx, kind)?, question);
-            prompt.push_str(
-                "\n\n## web_search\n先用 web_search 发现候选网页（拿标题/URL/摘要），\
-                 需要正文时再用 web_crawl 抓取；搜索摘要不足以回答时如实说明。\n",
-            );
-            prompt
-        }
-        AgentKind::Academic => agents::academic_system_prompt(&base_prompt(ctx, kind)?, question),
-        AgentKind::Research => agents::research_system_prompt(&base_prompt(ctx, kind)?, question),
+
+        },
+    };
+    let bound_tools: Vec<&'static str> = match profile {
+        Some(worker) => worker.bound_tools(),
+        None => kind.tools().to_vec(),
     };
 
     let mut convo: Vec<ChatMessage> = Vec::with_capacity(history.len() + 2);
@@ -334,8 +385,38 @@ pub(crate) fn react_loop(
     let mut tool_names: Vec<String> = Vec::new();
     let mut repaired_once = false;
 
-    let max_steps = cb.step_budget.unwrap_or_else(|| kind.max_steps());
-    for step_no in 1..=max_steps {
+    // 预算模型：基础预算（强度滑杆 / 任务预算 / agent 默认）× 动态续期。
+    // 复杂任务往往需要 20+ 步，固定 8 步会在一半被迫总结；这里改成「软预算」：
+    // 用 while 推进，计划未完成时自动续期，最多追加 2 次，硬上限 3× 基础预算（≤64）。
+    let base_max_steps = cb
+        .step_budget
+        .unwrap_or_else(|| profile.map(|w| w.max_steps).unwrap_or_else(|| kind.max_steps()))
+        .max(6);
+    // 真正的终止护栏：单轮累计 token 与墙钟时长。步数只是软预算——
+    // 计划未完成会续期，硬上限也只是防死循环的兜底（8× 基础，最多 128 步）。
+    const TOKEN_BUDGET_PER_TURN: u64 = 600_000;
+    const TIME_BUDGET_PER_TURN: std::time::Duration = std::time::Duration::from_secs(20 * 60);
+    let turn_started_at = std::time::Instant::now();
+    let hard_cap = (base_max_steps * 8).min(128);
+    let mut max_steps = base_max_steps;
+    let mut extensions = 0u32;
+    let mut budget_nudge_done = false;
+    let mut step_no = 0usize;
+    while step_no < max_steps {
+        step_no += 1;
+        // Token / 时长护栏：主流 agent 的终止主要靠「模型不再调工具」+「用户中断」，
+        // 这里再用 token 与墙钟兜底成本，而不是靠很小的步数上限。
+        let spent_tokens = total_usage
+            .as_ref()
+            .map(|usage| usage.total_tokens.max(usage.input_tokens + usage.output_tokens))
+            .unwrap_or(0);
+        if spent_tokens > TOKEN_BUDGET_PER_TURN || turn_started_at.elapsed() > TIME_BUDGET_PER_TURN {
+            convo.push(ChatMessage::new(
+                "user",
+                "【系统】本轮 token/时长预算已到上限，请立即用 finish 或最终回答收尾，不要再调用工具。",
+            ));
+            break;
+        }
         // Between-steps cancellation point (a stop pressed while tools were
         // executing lands here).
         if cb.stopped() {
@@ -361,9 +442,15 @@ pub(crate) fn react_loop(
                 ));
             }
         }
+        // 上下文压力检查：超过 token 阈值时用模型压缩早期对话（失败降级截断），
+        // 并在执行过程里展示一条「上下文压缩」步骤。
+        if let Some(info) = compact_convo_if_needed(&mut convo, client) {
+            (cb.on_step)(StepInfo::plain(step_no as u32, "context_compact", &info));
+        }
+
         let turn = client.stream_turn_with_reasoning(
             &convo,
-            Some(schema_for(kind)),
+            Some(schema_for_tools(&bound_tools)),
             &mut |delta| {
                 (cb.on_delta)(delta);
             },
@@ -455,19 +542,12 @@ pub(crate) fn react_loop(
             && step_no >= 3
             && plan.is_none()
             && !turn.tool_calls.is_empty()
-            && matches!(
-                kind,
-                AgentKind::Chat
-                    | AgentKind::Code
-                    | AgentKind::Academic
-                    | AgentKind::Note
-                    | AgentKind::Research
-            )
+            && kind == AgentKind::Core
         {
             plan_reminder_done = true;
             convo.push(ChatMessage::new(
                 "user",
-                "【系统提示】本任务已执行多步仍未建立计划。建议先用 plan 工具创建任务计划                 （把目标拆解为可检查的步骤），每步完成即更新状态；简单任务可忽略此提醒。",
+                "【系统提示】本任务已执行多步仍未建立计划。建议先用 plan 工具创建 DAG 计划（节点 + 依赖边），按「就绪节点」推进，完成一个就 update 一个；可派发的节点用 spawn_agent 交给子代理。简单任务可忽略此提醒。",
             ));
         }
 
@@ -481,7 +561,7 @@ pub(crate) fn react_loop(
                 if let Some(on_interact) = cb.on_interact {
                     on_interact(&view);
                 }
-                (cb.on_step)(step_no as u32, "ask_user", &query);
+                (cb.on_step)(StepInfo::plain(step_no as u32, "ask_user", &query));
                 // 记账（events.jsonl，best-effort）：与普通工具调用一致留痕。
                 if let Ok(dir) = ctx.db.data_dir.lock() {
                     let root = dir.join("conversations").join(&ctx.session_id);
@@ -489,7 +569,7 @@ pub(crate) fn react_loop(
                         &root,
                         serde_json::json!({
                             "ev": "step",
-                            "agent": kind.name(),
+                            "agent": ctx.agent_label,
                             "step": step_no,
                             "tool": call.name,
                             "args_preview": query,
@@ -510,20 +590,58 @@ pub(crate) fn react_loop(
             }
         }
 
+        // finish 本地拦截：模型显式宣告完成 → 提交 summary 作为最终回答，
+        // 立即结束本轮（剩余预算不再消耗，也不再强制总结）。
+        if let Some(call) = turn.tool_calls.iter().find(|call| call.name == "finish") {
+            let summary = serde_json::from_str::<serde_json::Value>(&call.arguments)
+                .ok()
+                .and_then(|value| value.get("summary").and_then(|text| text.as_str()).map(str::to_string))
+                .unwrap_or_default();
+            (cb.on_step)(StepInfo::plain(step_no as u32, "finish", ""));
+            if let Ok(dir) = ctx.db.data_dir.lock() {
+                let root = dir.join("conversations").join(&ctx.session_id);
+                let _ = crate::infra::store::append_event(
+                    &root,
+                    serde_json::json!({
+                        "ev": "step",
+                        "agent": ctx.agent_label,
+                        "step": step_no,
+                        "tool": "finish",
+                        "args_preview": "",
+                        "ok": true,
+                    }),
+                );
+            }
+            let answer = if summary.trim().is_empty() {
+                "已完成。".to_string()
+            } else {
+                summary
+            };
+            (cb.on_delta)(&answer);
+            return Ok(ReactOutcome {
+                answer,
+                hits: all_hits,
+                sub_steps: all_sub_steps,
+                interrupted: false,
+                awaiting_user: false,
+                usage: total_usage,
+            });
+        }
+
         // plan 工具本地拦截：计划是 react_loop 的运行时状态机，不经 registry
         // 并发执行；其余工具照常批量执行。
         let mut plan_results: Vec<(ToolCallReq, ToolOutput)> = Vec::new();
         let mut exec_calls: Vec<ToolCallReq> = Vec::new();
         for call in &turn.tool_calls {
             if call.name == "plan" {
-                let output = apply_plan(&mut plan, &call.arguments, ctx, kind, step_no as u32);
+                let output = apply_plan(&mut plan, &call.arguments, ctx, step_no as u32);
                 if let Some(snapshot) = plan.as_ref().map(PlanState::snapshot) {
                     if let Some(on_plan) = cb.on_plan {
                         on_plan(&snapshot);
                     }
                 }
                 let query = primary_query(&call.arguments);
-                (cb.on_step)(step_no as u32, "plan", &query);
+                (cb.on_step)(StepInfo::plain(step_no as u32, "plan", &query));
                 plan_results.push((call.clone(), output));
             } else {
                 exec_calls.push(call.clone());
@@ -539,20 +657,39 @@ pub(crate) fn react_loop(
             };
 
             let query = primary_query(&call.arguments);
-            (cb.on_step)(step_no as u32, call.name.as_str(), &query);
+            // 输入/输出截断后发给前端，供展开查看；耗时由执行计时得出。
+            let input_preview = preview_chars(&call.arguments, 4_000);
+            let output_preview = preview_chars(&outcome.content, 4_000);
+            let duration_ms = executed.duration_ms.round() as u64;
+            (cb.on_step)(StepInfo {
+                step: step_no as u32,
+                action: call.name.as_str(),
+                query: &query,
+                input: &input_preview,
+                output: &output_preview,
+                duration_ms,
+            });
 
             // Traceability streams (plan/1.0.10-AgentMemory §4): every tool
             // call lands in events.jsonl; failures additionally into
             // errors.jsonl with a resolvable detail span. Best-effort —
             // store failures never fail the turn.
             let tool_failed = outcome.content.starts_with("工具执行失败");
+            if tool_failed {
+                // 错误处理纪律：把原始报错直接抛给用户是不合格的；提示模型先反思修复。
+                outcome.content.push_str(
+                    "\n\n（系统提醒：工具调用失败。请先分析原因（参数/路径/权限/依赖/网络），\
+                     自行修复或换一种方式重试；不要直接把原始报错当答复发给用户。\
+                     多次尝试仍失败时，再说明尝试过什么、根因判断与可选方案。）",
+                );
+            }
             if let Ok(dir) = ctx.db.data_dir.lock() {
                 let root = dir.join("conversations").join(&ctx.session_id);
                 let _ = crate::infra::store::append_event(
                     &root,
                     serde_json::json!({
                         "ev": "step",
-                        "agent": kind.name(),
+                        "agent": ctx.agent_label,
                         "step": step_no,
                         "tool": call.name,
                         "args_preview": query,
@@ -564,26 +701,11 @@ pub(crate) fn react_loop(
                         &root,
                         &ctx.session_id,
                         step_no as u32,
-                        kind.name(),
+                        &ctx.agent_label,
                         "tool",
                         &outcome.content,
                         &outcome.content,
                     );
-                }
-            }
-
-            // Memory keeps a rolling retrieval window of its own searches —
-            // persisted per session (survives restarts). Best-effort.
-            if kind == AgentKind::Memory {
-                let entry =
-                    agents::make_window_entry(&query, &outcome.content, vec![call.name.clone()]);
-                let conn = ctx
-                    .db
-                    .conn
-                    .lock()
-                    .map_err(|err| format!("failed to acquire database lock: {err}"))?;
-                if let Err(err) = crate::infra::db::append_memory_window(&conn, &ctx.session_id, entry) {
-                    eprintln!("[MEMORY-WINDOW] append failed: {err}");
                 }
             }
 
@@ -621,17 +743,47 @@ pub(crate) fn react_loop(
                 } else {
                     format!("{} — {}", sub.query, sub.preview)
                 };
-                (cb.on_step)(
-                    step_no as u32,
-                    &format!("{}·{}", call.name, sub.action),
-                    &detail,
-                );
+                let sub_action = format!("{}·{}", call.name, sub.action);
+                (cb.on_step)(StepInfo::plain(step_no as u32, &sub_action, &detail));
             }
         }
 
         // plan 工具结果以 tool 消息入列（渲染文本 = 当前计划清单）。
         for (call, output) in plan_results {
             convo.push(ChatMessage::tool_result(call.id.clone(), output.content));
+        }
+
+        // 预算尾段提醒：还剩 2 步时提示模型收尾（只提醒一次）。
+        if !budget_nudge_done && max_steps >= 4 && step_no + 2 == max_steps {
+            budget_nudge_done = true;
+            convo.push(ChatMessage::new(
+                "user",
+                format!(
+                    "【系统】本轮步数预算还剩 2 步。请优先完成手头关键写入/检索，                     然后用 finish 提交最终答复（或直接输出最终回答）；不要开启新的长任务。                     （当前预算 {max_steps} 步）"
+                ),
+            ));
+        }
+
+        // 预算到期但计划未完成 → 自动续期（最多 2 次，硬上限 64 步）。
+        if step_no >= max_steps && extensions < 2 {
+            let plan_unfinished = plan.as_ref().is_some_and(|state| {
+                let snapshot = state.snapshot();
+                snapshot.total > 0 && snapshot.done < snapshot.total
+            });
+            if plan_unfinished {
+                let extra = (base_max_steps / 2).max(6);
+                let extended = (max_steps + extra).min(hard_cap);
+                if extended > max_steps {
+                    extensions += 1;
+                    max_steps = extended;
+                    convo.push(ChatMessage::new(
+                        "user",
+                        format!(
+                            "【系统】计划还有未完成节点，步数预算已自动扩展到 {max_steps} 步                             （第 {extensions} 次续期）。请优先推进就绪节点，完成后用 finish 收尾。"
+                        ),
+                    ));
+                }
+            }
         }
     }
 
@@ -663,6 +815,16 @@ pub(crate) fn react_loop(
         awaiting_user: false,
         usage: total_usage,
     })
+}
+
+/// 截断一段文本到 N 个字符（用于步骤输入/输出预览）。
+fn preview_chars(text: &str, limit: usize) -> String {
+    let length = text.chars().count();
+    if length <= limit {
+        return text.to_string();
+    }
+    let head: String = text.chars().take(limit).collect();
+    format!("{head}\n…[截断，共 {length} 字]")
 }
 
 /// Build the assistant request-shape tool_calls array for the conversation.
@@ -752,5 +914,165 @@ mod tests {
         assert!(text.contains("academic_manuscript"), "{text}");
         assert!(text.contains("写作"), "{text}");
         assert!(text.contains("重新生成"), "{text}");
+    }
+}
+
+#[cfg(test)]
+mod intensity_tests {
+    use super::intensity_directive;
+
+    #[test]
+    fn intensity_directives_are_distinct_and_ordered() {
+        let levels: Vec<&str> = [1.0_f32, 2.0, 3.0, 4.0]
+            .into_iter()
+            .filter_map(intensity_directive)
+            .collect();
+        assert_eq!(levels.len(), 4, "each intensity has a directive");
+        let mut unique = levels.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), 4, "directives differ per level");
+        assert!(levels[0].contains("轻"));
+        assert!(levels[3].contains("极致"));
+        assert!(intensity_directive(0.0).is_none());
+        assert!(intensity_directive(9.0).is_some());
+        // 连续值落在两个档位之间时仍然稳定归到较低档。
+        assert!(intensity_directive(2.4).unwrap().contains("标准"));
+        assert!(intensity_directive(2.6).unwrap().contains("加强"));
+    }
+}
+
+/// 回合内上下文压缩（对齐 Claude Code 的 auto-compact）。
+///
+/// 触发条件：估算 token 超过阈值（按字符估算，中文约 0.75 token/字）。
+/// 策略：
+/// 1. 只从**用户消息边界**切开（保证 tool 结果不会失去它的 tool_call）；
+/// 2. 用对话模型把旧段压成 ≤400 字摘要，替换旧段；
+/// 3. 模型调用失败时退回确定性截断（旧 tool 结果留 600 字），保证不阻塞；
+/// 4. 返回一行压缩说明，由调用方作为 step 事件展示给用户。
+fn compact_convo_if_needed(
+    convo: &mut Vec<ChatMessage>,
+    client: &ChatClient,
+) -> Option<String> {
+    const TOKEN_THRESHOLD: usize = 80_000;
+    const KEEP_RECENT: usize = 8;
+    const TOOL_HEAD: usize = 600;
+    const ASSISTANT_HEAD: usize = 300;
+
+    let estimated_tokens: usize = convo
+        .iter()
+        .map(|message| message.content.chars().count())
+        .sum::<usize>()
+        * 3
+        / 4;
+    if estimated_tokens <= TOKEN_THRESHOLD || convo.len() <= KEEP_RECENT + 2 {
+        return None;
+    }
+
+    // 从最近的第 KEEP_RECENT 条往前找「用户消息」作为安全切点：
+    // 工具结果（tool）依赖前面的 assistant tool_calls，不能从中间切断。
+    let mut split_at = convo.len().saturating_sub(KEEP_RECENT);
+    while split_at > 1 && convo[split_at].role != "user" {
+        split_at -= 1;
+    }
+    if split_at <= 1 || convo.len() - split_at < 2 {
+        return None;
+    }
+
+    let old_segment: String = convo[1..split_at]
+        .iter()
+        .map(|message| format!("[{}] {}", message.role, message.content))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let old_chars = old_segment.chars().count();
+    if old_chars < 2_000 {
+        return None;
+    }
+
+    let summarized = client
+        .complete_turn(
+            std::time::Duration::from_secs(25),
+            &[
+                ChatMessage::new(
+                    "system",
+                    "你是对话压缩器。把下面的多轮对话压缩成不超过 400 字的要点摘要：\
+                     保留用户目标、已确认的事实/结论、已产出的文件与路径、未完成事项。\
+                     只输出摘要本身，不要解释。",
+                ),
+                ChatMessage::new("user", old_segment),
+            ],
+        )
+        .ok()
+        .map(|summary| summary.trim().to_string())
+        .filter(|summary| !summary.is_empty());
+
+    match summarized {
+        Some(summary) => {
+            let tail: Vec<ChatMessage> = convo.split_off(split_at);
+            convo.truncate(1); // 只留 system prompt
+            convo.push(ChatMessage::new(
+                "system",
+                format!(
+                    "【上下文压缩摘要（更早的 {} 字对话已折叠，不是本轮内容）】\n{summary}",
+                    old_chars
+                ),
+            ));
+            convo.extend(tail);
+            Some(format!("压缩早期对话：{} 字 → 摘要（保留最近 {KEEP_RECENT} 条）", old_chars))
+        }
+        None => {
+            // 兜底：不改变消息结构，只截断旧消息正文。
+            let compacted = truncate_old_messages(convo, split_at, TOOL_HEAD, ASSISTANT_HEAD);
+            (compacted > 0).then(|| format!("截断 {compacted} 条旧消息（摘要模型不可用，降级处理）"))
+        }
+    }
+}
+
+/// 兜底截断：不改变消息结构，只裁掉旧消息正文（tool 结果 600 字 / assistant 300 字）。
+fn truncate_old_messages(
+    convo: &mut [ChatMessage],
+    split_at: usize,
+    tool_head: usize,
+    assistant_head: usize,
+) -> usize {
+    let mut compacted = 0usize;
+    for (index, message) in convo.iter_mut().enumerate() {
+        if index == 0 || index >= split_at {
+            continue;
+        }
+        let limit = match message.role.as_str() {
+            "tool" => tool_head,
+            "assistant" => assistant_head,
+            _ => continue,
+        };
+        let length = message.content.chars().count();
+        if length <= limit {
+            continue;
+        }
+        let head: String = message.content.chars().take(limit).collect();
+        message.content = format!("{head}\n…[上下文压缩：省略 {} 字]", length - limit);
+        compacted += 1;
+    }
+    compacted
+}
+
+#[cfg(test)]
+mod compaction_tests {
+    use super::*;
+
+    #[test]
+    fn truncate_old_messages_keeps_recent_and_shrinks_old() {
+        let mut convo = vec![ChatMessage::new("system", "sys")];
+        for _ in 0..4 {
+            convo.push(ChatMessage::new("tool", "x".repeat(10_000)));
+            convo.push(ChatMessage::new("assistant", "y".repeat(10_000)));
+        }
+        convo.push(ChatMessage::new("user", "last question"));
+        let split_at = convo.len() - 1;
+        let compacted = truncate_old_messages(&mut convo, split_at, 600, 300);
+        assert_eq!(compacted, 8, "all old tool/assistant messages shrink");
+        assert!(convo[1].content.contains("上下文压缩"), "old tool result compacted");
+        assert_eq!(convo.last().expect("last").content, "last question");
+        assert_eq!(convo.first().expect("system").content, "sys");
     }
 }

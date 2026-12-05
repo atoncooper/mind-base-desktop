@@ -1,9 +1,9 @@
 //! 数据访问层（repository pattern）。
 //!
-//! **已迁移域（科研 / 写作 / 文献 / 数据 / 实验）的 SQL 只允许出现在本包。**
+//! **SQL 只允许出现在本包**（科研 / 写作 / 文献 / 数据 / 实验 / 会话）。
 //! 业务层（workspace / agent 工具 / Tauri 命令）只调用这里的类型化函数，
-//! 不再自己拼 SQL；其余域（notes / quiz / mindmap / automation / knowledge /
-//! agent 会话等）按同一模式逐步迁移。
+//! 不再自己拼 SQL。会话域（chat_sessions / chat_messages / session_summaries）
+//! 已迁移到 chat 子模块；其余域（notes / mindmap / automation / knowledge 等）按同一模式逐步迁移。
 //!
 //! 写法对齐 SQLx：一个查询一个函数、参数用 params! 绑定、行映射函数与
 //! 领域 DTO 分离、统一返回 RepoResult；在命令边界用 ? 自动转成前端
@@ -25,6 +25,9 @@
 
 use rusqlite::{Connection, OptionalExtension, Params, Row};
 
+pub(crate) mod background_tasks;
+pub(crate) mod chat;
+pub(crate) mod checkpoint;
 pub(crate) mod dataset;
 pub(crate) mod experiment;
 pub(crate) mod literature;

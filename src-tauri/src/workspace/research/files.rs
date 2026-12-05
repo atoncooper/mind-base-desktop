@@ -352,7 +352,7 @@ fn script_path(name: &str) -> PathBuf {
     Path::new("scripts").join(name).to_path_buf()
 }
 
-fn last_json_line(stdout: &str) -> &str {
+pub(crate) fn last_json_line(stdout: &str) -> &str {
     stdout
         .lines()
         .rev()
@@ -361,7 +361,7 @@ fn last_json_line(stdout: &str) -> &str {
         .unwrap_or("")
 }
 
-fn run_python_script(
+pub(crate) fn run_python_script(
     data_dir: &Path,
     script_name: &str,
     need_pdf: bool,
@@ -428,7 +428,7 @@ struct PdfPayload {
     error: String,
 }
 
-fn render_pdf_page(
+pub(crate) fn render_pdf_page(
     data_dir: &Path,
     target: &Path,
     page: u32,
@@ -480,7 +480,7 @@ struct DocxPayload {
     error: String,
 }
 
-fn render_docx_html(data_dir: &Path, target: &Path) -> Result<ResearchFileDocxHtml, String> {
+pub(crate) fn render_docx_html(data_dir: &Path, target: &Path) -> Result<ResearchFileDocxHtml, String> {
     let args = vec![target.to_string_lossy().to_string()];
     let stdout = run_python_script(
         data_dir,

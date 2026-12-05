@@ -1,15 +1,12 @@
 /**
- * Minimal hash router: home (chat workspace) / knowledge / favorites / the
- * two settings groups.
+ * Minimal hash router: home (chat workspace) / knowledge / the two settings
+ * groups.
  *
  * Routes:
  * - `#/`                     → home, the chat workspace (默认落点)
- * - `#/knowledge`            → knowledge base (search + document management)
  * - `#/import`               → local file ingestion (文件入库)
- * - `#/favorites`            → favorites browsing (main area)
  * - `#/skills`               → skill manager (store install + installed list)
- * - `#/quiz`                 → quiz config + generation + set history
- * - `#/quiz/set/:id`         → one persisted quiz set (view / answer / answers toggle)
+ * - `#/files`                → the unified file library (all agent artifacts)
  * - `#/notes`                → notes two-pane workspace
  * - `#/mindmap`              → knowledge mind maps (library)
  * - `#/mindmap/:id`          → one mind map editor (full-bleed canvas)
@@ -28,39 +25,25 @@ export type SettingsTab = "system" | "api" | "agent" | "remote";
 export type Route =
   | { view: "home" }
   | { view: "notes" }
-  | { view: "quiz" }
-  | { view: "quiz-set"; setId: string }
   | { view: "mindmap" }
   | { view: "mindmap-edit"; mapId: string }
-  | { view: "resume" }
-  | { view: "slides" }
-  | { view: "knowledge" }
+  | { view: "files" }
   | { view: "import" }
-  | { view: "favorites" }
   | { view: "skills" }
   | { view: "research" }
   | { view: "settings"; tab: SettingsTab };
 
 export const HOME_HASH = "#/";
 export const NOTES_HASH = "#/notes";
-export const QUIZ_HASH = "#/quiz";
 export const MINDMAP_HASH = "#/mindmap";
-export const RESUME_HASH = "#/resume";
-export const SLIDES_HASH = "#/slides";
-export const KNOWLEDGE_HASH = "#/knowledge";
+export const FILES_HASH = "#/files";
 export const IMPORT_HASH = "#/import";
-export const FAVORITES_HASH = "#/favorites";
 export const SKILLS_HASH = "#/skills";
 export const RESEARCH_HASH = "#/research";
 export const SETTINGS_SYSTEM_HASH = "#/settings/system";
 export const SETTINGS_API_HASH = "#/settings/api";
 export const SETTINGS_AGENT_HASH = "#/settings/agent";
 export const SETTINGS_REMOTE_HASH = "#/settings/remote";
-
-/** Hash of one persisted quiz set's detail page. */
-export function quizSetHash(id: string): string {
-  return `#/quiz/set/${encodeURIComponent(id)}`;
-}
 
 /** Hash of one mind map's editor page. */
 export function mindMapHash(id: string): string {
@@ -73,9 +56,6 @@ export function parseHash(): Route {
   if (match !== null) {
     return { view: "settings", tab: match[1] as SettingsTab };
   }
-  if (/^#\/favorites\/?$/.test(window.location.hash)) {
-    return { view: "favorites" };
-  }
   if (/^#\/notes\/?$/.test(window.location.hash)) {
     return { view: "notes" };
   }
@@ -86,21 +66,8 @@ export function parseHash(): Route {
   if (/^#\/mindmap\/?$/.test(window.location.hash)) {
     return { view: "mindmap" };
   }
-  const quizSetMatch = /^#\/quiz\/set\/([^/]+)\/?$/.exec(window.location.hash);
-  if (quizSetMatch !== null) {
-    return { view: "quiz-set", setId: decodeURIComponent(quizSetMatch[1]) };
-  }
-  if (/^#\/quiz\/?$/.test(window.location.hash)) {
-    return { view: "quiz" };
-  }
-  if (/^#\/resume\/?$/.test(window.location.hash)) {
-    return { view: "resume" };
-  }
-  if (/^#\/slides\/?$/.test(window.location.hash)) {
-    return { view: "slides" };
-  }
-  if (/^#\/knowledge\/?$/.test(window.location.hash)) {
-    return { view: "knowledge" };
+  if (/^#\/files\/?$/.test(window.location.hash)) {
+    return { view: "files" };
   }
   if (/^#\/import\/?$/.test(window.location.hash)) {
     return { view: "import" };

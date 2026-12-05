@@ -47,10 +47,16 @@ pub(crate) fn run() {
             }
         });
 
-    commands::register(builder)
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
-    // Stop the local ASR server we spawned (no-op if the user ran one
-    // manually or none was started).
-    crate::media::whisper_server::shutdown();
+    let app = commands::register(builder)
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+    app.run(|_app, event| {
+        if let tauri::RunEvent::Exit = event {
+            // 进程管理员：退出前杀掉所有命令进程，避免留下孤儿。
+            crate::agent::harness::runtime_units::shutdown_all();
+            // Stop the local ASR server we spawned (no-op if the user ran one
+            // manually or none was started).
+            crate::media::whisper_server::shutdown();
+        }
+    });
 }

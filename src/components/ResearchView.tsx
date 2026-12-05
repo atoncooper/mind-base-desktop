@@ -7,8 +7,8 @@
  * 应用其余域的视觉。数据与交互逻辑保持不变。
  */
 
+import { confirmWarning } from "../lib/confirm";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { confirm } from "@tauri-apps/plugin-dialog";
 import {
   PAPER_KIND_LABELS, RESEARCH_EVENTS_PAGE_SIZE, RESEARCH_STAGES, STAGE_ADVICE,
   STAGE_LABELS, STAGE_STATUS_LABELS,
@@ -31,7 +31,6 @@ import {
   parseStageChecks, serializeStageChecks, stagePlan, stagePlanMarkdown, type StagePlan,
 } from "./research/stagePlan";
 import { HOME_HASH, navigate } from "../lib/router";
-import { CHAT_MODE_JUMP_KEY } from "../lib/chat";
 import {
   getActiveResearchProjectId,
   setActiveResearchProject,
@@ -302,7 +301,7 @@ export default function ResearchView(): React.JSX.Element {
   async function selectTab(next: ResearchTab): Promise<void> {
     if (next === tab) return;
     if (tab === "writing" && writingDirty) {
-      const confirmed = await confirm("「写作」页有未保存的章节改动，切换会丢弃这些改动。继续？", { title: "未保存的改动", kind: "warning" });
+      const confirmed = await confirmWarning("「写作」页有未保存的章节改动，切换会丢弃这些改动。继续？", "未保存的改动");
       if (!confirmed) return;
       setWritingDirty(false);
     }
@@ -415,7 +414,7 @@ export default function ResearchView(): React.JSX.Element {
     if (next === null) return;
     const remaining = Math.max(0, planProgress.total - planProgress.done);
     if (remaining > 0) {
-      const confirmed = await confirm(`还有 ${remaining} 项关键任务未完成，仍要推进吗？`, { title: "推进阶段", kind: "warning" });
+      const confirmed = await confirmWarning(`还有 ${remaining} 项关键任务未完成，仍要推进吗？`, "推进阶段");
       if (!confirmed) return;
     }
     setBusy(true); setError(null);
@@ -600,7 +599,6 @@ export default function ResearchView(): React.JSX.Element {
     if (prompt !== undefined && prompt !== "") setPendingResearchPrompt(prompt);
     setResearchNewChatFlag();
     // 科研对话一律落在普通对话模式（避免沿用上次的简历/PPT 模式）。
-    window.sessionStorage.setItem(CHAT_MODE_JUMP_KEY, "chat");
     navigate(HOME_HASH);
   }
 

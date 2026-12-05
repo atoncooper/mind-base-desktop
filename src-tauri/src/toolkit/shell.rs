@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use super::process::{run_to_files, RunCapture};
+use super::process::{run_to_files, run_to_files_tracked, RunCapture};
 
 /// 默认执行超时。
 pub const DEFAULT_TIMEOUT_MS: u64 = 60_000;
@@ -165,4 +165,28 @@ pub fn run(
 ) -> Result<RunCapture, String> {
     let (program, args) = build_invocation(shell, command, network)?;
     run_to_files(&program, &args, cwd, timeout, log_dir, tag)
+}
+
+/// 带运行时登记的命令执行（AI 的 run_command 用它，可全局查看/中止）。
+pub fn run_tracked(
+    command: &str,
+    shell: ShellKind,
+    network: NetworkMode,
+    cwd: &Path,
+    timeout: Duration,
+    log_dir: &Path,
+    tag: &str,
+    session_id: &str,
+) -> Result<RunCapture, String> {
+    let (program, args) = build_invocation(shell, command, network)?;
+    let label: String = command.chars().take(120).collect();
+    run_to_files_tracked(
+        &program,
+        &args,
+        cwd,
+        timeout,
+        log_dir,
+        tag,
+        Some((session_id, label.as_str())),
+    )
 }

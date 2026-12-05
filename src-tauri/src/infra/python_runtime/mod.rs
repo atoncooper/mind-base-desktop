@@ -31,5 +31,6 @@ mod scripts;
 pub(crate) use layout::{python_dir, python_exe};
 pub(crate) use provision::{
     ensure_analysis_python, ensure_dataset_python, ensure_doc_extract_python, ensure_ocr_python,
+    ensure_python_packages,
     ensure_pptx_python, ensure_python, ensure_server_deps,
 };

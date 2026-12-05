@@ -5,7 +5,6 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::infra::db;
 
-use super::anchors::fetch_anchors_conn;
 use super::types::{NoteDetail, NoteListRow};
 use super::now_secs;
 
@@ -15,32 +14,23 @@ const SNIPPET_CHARS: usize = 80;
 const LIST_LIMIT: i64 = 500;
 
 pub(crate) fn get_detail_conn(conn: &Connection, id: &str) -> Result<Option<NoteDetail>, String> {
-    let note = conn
-        .query_row(
-            "SELECT id, title, content, pinned, created_at, updated_at
-             FROM notes WHERE id = ?1",
-            params![id],
-            |row| {
-                Ok(NoteDetail {
-                    id: row.get(0)?,
-                    title: row.get(1)?,
-                    content: row.get(2)?,
-                    pinned: row.get::<_, i64>(3)? != 0,
-                    created_at: row.get(4)?,
-                    updated_at: row.get(5)?,
-                    anchors: Vec::new(),
-                })
-            },
-        )
-        .optional()
-        .map_err(|err| format!("failed to read note: {err}"))?;
-    match note {
-        Some(mut detail) => {
-            detail.anchors = fetch_anchors_conn(conn, id)?;
-            Ok(Some(detail))
-        }
-        None => Ok(None),
-    }
+    conn.query_row(
+        "SELECT id, title, content, pinned, created_at, updated_at
+         FROM notes WHERE id = ?1",
+        params![id],
+        |row| {
+            Ok(NoteDetail {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                content: row.get(2)?,
+                pinned: row.get::<_, i64>(3)? != 0,
+                created_at: row.get(4)?,
+                updated_at: row.get(5)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(|err| format!("failed to read note: {err}"))
 }
 
 pub(super) fn insert_note_conn(conn: &Connection, id: &str, title: &str) -> Result<(), String> {
@@ -58,8 +48,6 @@ pub(super) fn delete_note_conn(conn: &Connection, id: &str) -> Result<(), String
     let tx = conn
         .unchecked_transaction()
         .map_err(|err| format!("failed to begin transaction: {err}"))?;
-    tx.execute("DELETE FROM note_anchors WHERE note_id = ?1", params![id])
-        .map_err(|err| format!("failed to delete anchors: {err}"))?;
     tx.execute("DELETE FROM note_revisions WHERE note_id = ?1", params![id])
         .map_err(|err| format!("failed to delete revisions: {err}"))?;
     tx.execute("DELETE FROM notes WHERE id = ?1", params![id])
@@ -174,36 +162,6 @@ pub(crate) fn rename_note_internal(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workspace::notes::anchors::anchor_url;
-
-    fn memory_db() -> Connection {
-        let conn = Connection::open_in_memory().expect("in-memory db");
-        conn.execute_batch(crate::infra::db::SCHEMA_SQL).expect("schema");
-        conn
-    }
-
-    #[test]
-    fn anchors_roundtrip_through_the_store() {
-        let conn = memory_db();
-        insert_note_conn(&conn, "n1", "带锚点的笔记").unwrap();
-        conn.execute(
-            "INSERT INTO note_anchors(id, note_id, bvid, page_index, seconds, label, created_at)
-             VALUES('a1', 'n1', 'BV1AbCdEfGhI', 2, 95, '标题', 1)",
-            [],
-        )
-        .unwrap();
-
-        let detail = get_detail_conn(&conn, "n1").unwrap().unwrap();
-        assert_eq!(detail.anchors.len(), 1);
-        assert_eq!(detail.anchors[0].url, anchor_url("BV1AbCdEfGhI", 2, 95));
-
-        // Deleting the note cascades.
-        delete_note_conn(&conn, "n1").unwrap();
-        let anchors: i64 = conn
-            .query_row("SELECT COUNT(*) FROM note_anchors", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(anchors, 0);
-    }
 
     #[test]
     fn local_ids_are_unique_across_calls() {

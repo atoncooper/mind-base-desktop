@@ -23,6 +23,10 @@ pub(crate) enum AsrMode {
 }
 
 /// Outcome of one task-status poll.
+///
+/// Unreferenced since the blocking transcription path was removed with the
+/// video-ingestion pipeline; kept for the ASR workbench.
+#[allow(dead_code)]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum TaskState {
     Pending,
@@ -32,6 +36,7 @@ pub(crate) enum TaskState {
 }
 
 impl TaskState {
+    #[allow(dead_code)]
     pub(super) fn from_status(status: &str, error_message: Option<String>) -> TaskState {
         match status {
             "SUCCEEDED" => TaskState::Succeeded,

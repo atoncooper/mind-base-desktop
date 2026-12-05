@@ -23,7 +23,8 @@ mod usage;
 mod vision;
 
 pub(crate) use self::types::{
-    chat_client_for, chat_client_from_conn, ChatClient, ChatMessage, ToolCallReq, TokenUsage,
+    chat_client_for_with_model, chat_client_from_conn, ChatClient, ChatMessage, ToolCallReq,
+    TokenUsage,
 };
 pub(crate) use self::vision::model_supports_vision;
 

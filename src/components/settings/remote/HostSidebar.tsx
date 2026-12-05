@@ -55,22 +55,6 @@ export function HostToolbar(props: HostToolbarProps) {
         >
           编辑
         </button>
-        <button
-          type="button"
-          className="button"
-          disabled={hosts.selectedHost === null || hosts.busy}
-          onClick={() => void hosts.handleDuplicate()}
-        >
-          复制
-        </button>
-        <button
-          type="button"
-          className="button"
-          disabled={hosts.selectedHost === null || hosts.busy}
-          onClick={() => void hosts.handleDelete()}
-        >
-          删除
-        </button>
       </div>
       <div className="remote-topbar__right">
         <span className={statusClass}>{statusLabel}</span>
@@ -196,11 +180,6 @@ export default function HostSidebar({ hosts, session, onSelect, onEdit }: HostSi
           })
         )}
       </div>
-      <p className="hint-text remote-sidebar__hint">
-        凭据保存在系统凭据管理器（Windows Credential Manager / macOS Keychain / Linux Secret Service），
-        不会上传；若系统凭据库不可用会退化为本机明文存储并给出提示。交互终端里的命令由你手动输入，
-        只有 Agent 的 remote_exec 才会走危险命令黑名单；切换设置 tab 时终端保持挂载，离开设置页会断开当前会话。
-      </p>
     </aside>
   );
 }

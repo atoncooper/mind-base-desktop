@@ -8,8 +8,8 @@
  * 实时切换；导出 PNG/SVG 走共享 exports/ 目录。
  */
 
+import { confirmWarning } from "../../lib/confirm";
 import { useEffect, useRef, useState } from "react";
-import { confirm } from "@tauri-apps/plugin-dialog";
 import { MINDMAP_HASH, navigate } from "../../lib/router";
 import {
   createMindMapSnapshot,
@@ -348,10 +348,7 @@ function WhiteboardEditorView({ mapId }: { mapId: string }): React.JSX.Element {
   }
 
   async function restoreSnapshot(snapshot: MindMapSnapshotMeta): Promise<void> {
-    const confirmed = await confirm(
-      `回滚到「${snapshot.title}」（${new Date(snapshot.createdAt * 1000).toLocaleString()}）？当前内容会先自动备份成一版。`,
-      { title: "回滚确认", kind: "warning" },
-    );
+    const confirmed = await confirmWarning(`回滚到「${snapshot.title}」（${new Date(snapshot.createdAt * 1000).toLocaleString()}）？当前内容会先自动备份成一版。`, "回滚确认");
     if (!confirmed) return;
     try {
       await doFlush();

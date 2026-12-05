@@ -1,6 +1,6 @@
 /**
  * Typed access to the agent harness: health snapshot, registered tools and
- * long-lived agent tasks (spawn/inject/stop live in chat flows; the status
+ * long-lived background agents the lead spawns (inject/stop live in chat flows;
  * pane is read + steer).
  */
 
@@ -81,17 +81,7 @@ export function stopAgentTask(taskId: string): Promise<void> {
   return invoke("agent_task_stop", { taskId });
 }
 
-/** Spawn a background agent task; resolves to the task id once queued. */
-export function spawnAgentTask(args: {
-  agent: string;
-  task: string;
-  sessionId: string;
-  maxSteps?: number;
-  deadlineSecs?: number;
-  maxToolCalls?: number;
-}): Promise<string> {
-  return invoke<string>("agent_task_spawn", args);
-}
+
 
 /** Agent 展示名（与 Rust `AgentKind::name()` 对齐）。 */
 export const AGENT_LABELS: Record<string, string> = {

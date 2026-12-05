@@ -19,18 +19,7 @@ export interface NoteListRow {
   snippet: string;
 }
 
-/** One video anchor attached to a note. */
-export interface NoteAnchor {
-  id: string;
-  bvid: string;
-  pageIndex: number;
-  seconds: number;
-  label: string;
-  url: string;
-  createdAt: number;
-}
-
-/** Full note with body and anchors. */
+/** Full note with body. */
 export interface NoteDetail {
   id: string;
   title: string;
@@ -38,7 +27,6 @@ export interface NoteDetail {
   pinned: boolean;
   createdAt: number;
   updatedAt: number;
-  anchors: NoteAnchor[];
 }
 
 export interface RevisionMeta {
@@ -74,22 +62,6 @@ export function getNote(id: string): Promise<NoteDetail> {
 }
 
 /**
- * Save the markdown body. `expectedUpdatedAt` is the concurrency guard —
- * an outdated value rejects with 该笔记已在别处被修改.
- */
-export function updateNote(
-  id: string,
-  content: string,
-  expectedUpdatedAt: number,
-): Promise<UpdateResult> {
-  return invoke<UpdateResult>("note_update", { id, content, expectedUpdatedAt });
-}
-
-export function renameNote(id: string, title: string): Promise<void> {
-  return invoke<void>("note_rename", { id, title });
-}
-
-/**
  * Atomic save of title + body under one optimistic-concurrency guard.
  * Saving as two commands would let the first write bump `updatedAt` and
  * leave the second one's baseline stale (rejected as a conflict on every
@@ -116,20 +88,7 @@ export function listRevisions(noteId: string): Promise<RevisionMeta[]> {
   return invoke<RevisionMeta[]>("revisions_list", { noteId });
 }
 
-export function getRevision(revisionId: string): Promise<{ id: string; content: string; createdAt: number }> {
-  return invoke("revision_get", { revisionId });
-}
-
 /** Roll back to a revision; resolves to the note's new updatedAt. */
 export function restoreRevision(revisionId: string): Promise<number> {
   return invoke<number>("revision_restore", { revisionId });
-}
-
-/** Attach a video anchor by URL or bare BV id (fetches the title). */
-export function addAnchor(noteId: string, input: string): Promise<NoteAnchor> {
-  return invoke<NoteAnchor>("anchor_add", { noteId, input });
-}
-
-export function deleteAnchor(anchorId: string): Promise<void> {
-  return invoke<void>("anchor_delete", { anchorId });
 }

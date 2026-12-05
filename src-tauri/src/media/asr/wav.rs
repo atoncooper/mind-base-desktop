@@ -192,7 +192,7 @@ impl AsrClient {
     }
 }
 
-/// Minimal mime guess for the audio containers B站 serves (.m4s/.m4a/mp4…).
+/// Minimal mime guess for streaming audio containers (.m4s/.m4a/mp4…).
 pub(super) fn guess_audio_mime(file_name: &str) -> &'static str {
     let lower = file_name.to_ascii_lowercase();
     if lower.ends_with(".m4s") || lower.ends_with(".m4a") || lower.ends_with(".mp4") {

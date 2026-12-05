@@ -272,14 +272,42 @@ pub(crate) const PROVIDERS: &[ProviderDef] = &[
         default_base: "https://opencode.ai/zen/v1",
         default_model: "glm-5.3",
         models: &[
+            "claude-sonnet-5-5",
+            "claude-opus-5-5",
+            "claude-haiku-5-5",
+            "claude-sonnet-4-5",
+            "claude-fable-5-2",
+            "gpt-6.2-sol",
+            "gpt-6.2-astra",
+            "gpt-5.5",
+            "gpt-5.4",
+            "gpt-5.3-codex",
+            "gpt-5.1-codex-max",
+            "gpt-5-codex",
+            "gemini-4-argon",
+            "gemini-4-neon",
+            "gemini-3.8-flash",
             "glm-5.3",
-            "glm-5.2",
+            "glm-5.3-flash",
             "deepseek-v4.1-flash",
             "deepseek-v4-pro",
-            "kimi-k2.7-code",
             "kimi-k3",
-            "mimo-v2.5-pro",
+            "kimi-k3.1-pro",
+            "kimi-k2.7-code",
+            "minimax-m3",
+            "minimax-m2.7",
+            "qwen3.8-max",
+            "qwen3.8-flash",
+            "grok-4.7",
+            "grok-build-0.1",
+            "mimo-v2.6-flash",
+            "mimo-v2.6-pro",
+            "muse-spark-1.3",
+            "muse-wonder-1.0",
             "big-pickle",
+            "iceman-free",
+            "beam-free",
+            "seaglass-alpha-free",
         ],
         chat: true,
         hint: "OpenCode Zen 订阅（OpenAI 兼容端点），按套餐额度计费。",
@@ -294,10 +322,15 @@ pub(crate) const PROVIDERS: &[ProviderDef] = &[
         default_base: "https://opencode.ai/zen",
         default_model: "claude-sonnet-4-5",
         models: &[
+            "claude-sonnet-5-5",
+            "claude-sonnet-5",
             "claude-sonnet-4-5",
             "claude-opus-5-5",
+            "claude-opus-5",
+            "claude-opus-4-8",
+            "claude-haiku-5-5",
             "claude-haiku-4-5",
-            "claude-fable-5",
+            "claude-fable-5-2",
         ],
         chat: true,
         hint: "OpenCode Zen 的 Claude 模型走 Anthropic 兼容端点。",
@@ -312,13 +345,35 @@ pub(crate) const PROVIDERS: &[ProviderDef] = &[
         default_base: "https://opencode.ai/zen/go/v1",
         default_model: "glm-5.3",
         models: &[
-            "glm-5.3",
             "deepseek-v4.1-flash",
+            "deepseek-v4-pro",
+            "glm-5.3",
+            "glm-5.3-flash",
+            "grok-4.7",
             "kimi-k2.7-code",
             "kimi-k3",
-            "mimo-v2.5-pro",
-            "longcat-2.0",
+            "kimi-k3.1-pro",
+            "minimax-m3",
+            "minimax-m3.1-flash",
+            "mimo-v2.6-flash",
+            "mimo-v2.6-pro",
+            "qwen4-max",
+            "qwen3.8-max",
+            "qwen3.8-flash",
+            "qwen3.7-plus",
+            "gpt-6-luna",
+            "gpt-5.6-luna",
+            "longcat-2.5",
+            "hy4",
             "hy4-preview",
+            "hy3",
+            "step-5-preview",
+            "muse-spark-1.2-contributor",
+            "muse-spark-1.3-contributor",
+            "claude-haiku-5-5",
+            "gemini-4-argon",
+            "beam-free",
+            "hy4-flash-free",
         ],
         chat: true,
         hint: "OpenCode Go 订阅（性价档，OpenAI 兼容端点）。",
@@ -335,8 +390,10 @@ pub(crate) const PROVIDERS: &[ProviderDef] = &[
         models: &[
             "claude-haiku-5-5",
             "minimax-m3",
+            "minimax-m3.1-flash",
             "qwen3.8-max",
             "qwen3.8-flash",
+            "qwen3.7-plus",
         ],
         chat: true,
         hint: "OpenCode Go 的 Claude 兼容模型走 Anthropic 端点。",
@@ -372,7 +429,7 @@ pub(crate) const PROVIDERS: &[ProviderDef] = &[
             "sensevoice-v1",
         ],
         chat: false,
-        hint: "视频入库时的语音转文字；Base URL 以 wss:// 开头走实时流式。",
+        hint: "语音转文字（ASR）；Base URL 以 wss:// 开头走实时流式。",
     },
     ProviderDef {
         id: "embedding",
@@ -441,4 +498,41 @@ pub(crate) fn chat_ids() -> impl Iterator<Item = &'static str> {
 /// 该提供方是否为对话类（决定能否设为默认）。
 pub(crate) fn is_chat(id: &str) -> bool {
     find(id).is_some_and(|entry| entry.chat)
+}
+
+#[cfg(test)]
+mod catalog_tests {
+    use super::*;
+
+    fn models_of(id: &str) -> &'static [&'static str] {
+        find(id).expect("provider exists").models
+    }
+
+    #[test]
+    fn opencode_lists_are_unique_and_cover_families() {
+        for id in ["opencode", "opencode-claude", "opencode-go", "opencode-go-claude"] {
+            let models = models_of(id);
+            assert!(!models.is_empty(), "{id} has models");
+            let mut sorted = models.to_vec();
+            sorted.sort_unstable();
+            sorted.dedup();
+            assert_eq!(sorted.len(), models.len(), "{id} has no duplicate models");
+        }
+        let zen = models_of("opencode");
+        for family in ["claude-", "gpt-", "gemini-", "glm-", "deepseek-", "kimi-", "qwen", "minimax-", "grok-"] {
+            assert!(
+                zen.iter().any(|model| model.starts_with(family)),
+                "zen list covers {family}"
+            );
+        }
+        // 默认模型必须在清单里，避免「默认值是过期 id」这类回归。
+        for id in ["opencode", "opencode-claude", "opencode-go", "opencode-go-claude"] {
+            let def = find(id).expect("provider");
+            assert!(
+                def.models.contains(&def.default_model),
+                "{id} default model {} is in its list",
+                def.default_model
+            );
+        }
+    }
 }

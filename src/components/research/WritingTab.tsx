@@ -6,8 +6,9 @@
  * 导出、AI 跳转、阅读模式与 onDirtyChange。
  */
 
+import { confirmDelete, confirmWarning } from "../../lib/confirm";
 import { useEffect, useMemo, useState } from "react";
-import { confirm, open } from "@tauri-apps/plugin-dialog";
+import { open } from "@tauri-apps/plugin-dialog";
 import { useToast } from "../../lib/toast";
 import {
   createManuscriptDocument, deleteManuscript, deleteManuscriptDocument, exportDocx, exportLatex,
@@ -17,7 +18,6 @@ import {
 } from "../../lib/research";
 import { copyToClipboard, errorText } from "./common";
 import { HOME_HASH, navigate } from "../../lib/router";
-import { CHAT_MODE_JUMP_KEY } from "../../lib/chat";
 import { setActiveResearchProject, setPendingResearchPrompt, setResearchNewChatFlag } from "../../lib/research-context";
 import CreateDocumentDialog from "./writing/CreateDocumentDialog";
 import DocumentPicker from "./writing/DocumentPicker";
@@ -121,7 +121,7 @@ export default function WritingTab({
   async function selectDocument(documentId: string): Promise<void> {
     if (documentId === selectedDocId) return;
     if (dirty) {
-      const confirmed = await confirm("当前章节有未保存的改动，切换文档会丢弃这些改动。继续？", { title: "未保存的改动", kind: "warning" });
+      const confirmed = await confirmWarning("当前章节有未保存的改动，切换文档会丢弃这些改动。继续？", "未保存的改动");
       if (!confirmed) return;
     }
     setSelectedDocId(documentId);
@@ -135,7 +135,7 @@ export default function WritingTab({
     const trimmed = title.trim();
     if (trimmed === "") { setError("请填写文档标题"); return false; }
     if (dirty) {
-      const confirmed = await confirm("当前章节有未保存的改动，新建并切换文档会丢弃这些改动。继续？", { title: "未保存的改动", kind: "warning" });
+      const confirmed = await confirmWarning("当前章节有未保存的改动，新建并切换文档会丢弃这些改动。继续？", "未保存的改动");
       if (!confirmed) return false;
     }
     const sections = defaultSections(kind);
@@ -168,7 +168,7 @@ export default function WritingTab({
     const source = (Array.isArray(selected) ? selected[0] : selected) ?? null;
     if (source === null || source === "") return;
     if (dirty) {
-      const confirmed = await confirm("当前章节有未保存的改动，导入论文并切换文档会丢弃这些改动。继续？", { title: "未保存的改动", kind: "warning" });
+      const confirmed = await confirmWarning("当前章节有未保存的改动，导入论文并切换文档会丢弃这些改动。继续？", "未保存的改动");
       if (!confirmed) return;
     }
     setImportingPaper(true); setError(null); setNotice(null);
@@ -219,10 +219,7 @@ export default function WritingTab({
 
   async function handleDeleteDocument(): Promise<void> {
     if (selectedDoc === null || docBusy) return;
-    const confirmed = await confirm(
-      "删除文档「" + selectedDoc.title + "」及其 " + selectedDoc.sectionCount + " 个章节？该操作不可恢复。",
-      { title: "删除文档", kind: "warning" },
-    );
+    const confirmed = await confirmDelete("删除文档「" + selectedDoc.title + "」及其 " + selectedDoc.sectionCount + " 个章节？该操作不可恢复。", "删除文档");
     if (!confirmed) return;
     setDocBusy(true); setError(null); setNotice(null);
     try {
@@ -239,7 +236,7 @@ export default function WritingTab({
   async function handleSelectSection(section: string): Promise<void> {
     if (section === selectedSection) return;
     if (dirty) {
-      const confirmed = await confirm("当前章节有未保存的改动，切换会丢弃这些改动。继续？", { title: "未保存的改动", kind: "warning" });
+      const confirmed = await confirmWarning("当前章节有未保存的改动，切换会丢弃这些改动。继续？", "未保存的改动");
       if (!confirmed) return;
     }
     setSelectedSection(section);
@@ -265,10 +262,7 @@ export default function WritingTab({
   async function handleDeleteSection(): Promise<void> {
     if (selectedDocId === null || selectedSection === "") return;
     if (selectedRow === undefined) { setNotice("该章节还没有保存过正文，无需删除"); return; }
-    const confirmed = await confirm(
-      "删除章节「" + selectedSection + "」（" + selectedRow.words + " 字）？该操作不可恢复。",
-      { title: "删除章节", kind: "warning" },
-    );
+    const confirmed = await confirmDelete("删除章节「" + selectedSection + "」（" + selectedRow.words + " 字）？该操作不可恢复。", "删除章节");
     if (!confirmed) return;
     setError(null);
     try {
@@ -339,7 +333,6 @@ export default function WritingTab({
     setActiveResearchProject(projectId);
     setPendingResearchPrompt(prompt);
     setResearchNewChatFlag();
-    window.sessionStorage.setItem(CHAT_MODE_JUMP_KEY, "chat");
     navigate(HOME_HASH);
   }
 
